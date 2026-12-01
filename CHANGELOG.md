@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.2] - 2026-12-01
+
+- Snapshot caller-owned composite keys; add explicit disposable key lifecycle and reject reuse of disposed databases and credentials.
+- Add typed, sanitized file-operation error codes, optimistic SHA-256 conflict detection, rollback of failed reloads, and no-overwrite save-as/key-file creation.
+- Refuse saving detected unsupported XML, header/KDF extensions, orphan binaries and lossy downgrade cases until full KDBX model support.
+- Explicitly audit direct/transitive NuGet dependencies during restore, failing on advisory or audit-source warnings.
+- Add security hardening regression cases for ownership, conflicts, loss prevention and diagnostics.
+
+## [0.2.1] - 2026-12-01
+
+- Remove an accidentally duplicated protected-value scan from date parsing; retain the single XML-root scan before model construction.
+- Replace the optional Argon2 variant parameter with explicit four-, five- and six-argument constructor overloads, preserving the default Argon2id behavior and explicit resource policies without suppressing public API analyzer diagnostics. Update the API baseline and add a constructor regression test.
+
+## [0.2.0] - 2026-12-01
+
+- Introduce a per-database resource policy with configurable KDF, file, payload, block, XML and binary limits; preserve the previous default KDF work budget.
+- Verify KDBX 4 header SHA before KDF, validate required header fields and block framing, authenticate the terminator, and reject trailing file data.
+- Bound decompression and XML parsing before building the model; reject invalid binary references, duplicate fields, unsupported protected elements and protected-stream order mismatches.
+- Generate a fresh KDF seed/salt for every save; write the standard AES-KDF UUID and keep support for the legacy alternate UUID on read.
+- Replace direct destination truncation with same-directory temporary-file serialization, disk flush and replacement. Update the destination association only after success. Async operations check cancellation at phase boundaries.
+- Centralize KDBX block authentication; clear selected key, plaintext and stream buffers and remove secret-dumping diagnostics. Prevent group/history cycles from reaching recursive serialization.
+- Retain binary protection flags when deduplicating identical attachment contents and collect binaries in nested history.
+- Add security regressions, independently calculated AES-KDF and HMAC vectors, deterministic header mutation corpus and atomic-save tests. Full external compatibility and security validation remain release gates.
+
 ## [0.1.1] - 2026-12-01
 
 - Accept legitimate Argon2 vaults with more than 100 iterations, including the inherited 135-pass Argon2d fixture. Cap iterations at 1024 and retain the previous worst-case memory-times-iterations budget.

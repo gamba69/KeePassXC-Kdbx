@@ -34,7 +34,7 @@ try {
         if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
-    Run 'Restore' 'dotnet' @('restore','KeePassXC.Kdbx.slnx','--nologo')
+    Run 'Restore and audit all package dependencies' 'dotnet' @('restore','KeePassXC.Kdbx.slnx','--force-evaluate','-p:NuGetAudit=true','-p:NuGetAuditMode=all','-p:NuGetAuditLevel=low','--nologo')
     Run 'Build' 'dotnet' @('build','KeePassXC.Kdbx.slnx','-c','Release','--no-restore','--nologo')
     $results = Join-Path $root 'artifacts/test-results'
     Run 'Unit and regression tests' 'dotnet' @('test',$unit,'-c','Release','--no-build','--no-restore','--logger','trx;LogFileName=unit.trx','--results-directory',$results)

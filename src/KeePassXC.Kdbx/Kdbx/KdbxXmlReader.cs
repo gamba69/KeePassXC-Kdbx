@@ -6,6 +6,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Xml.Linq;
+using System.Xml;
+using System.Security.Cryptography;
 
 namespace KeePassXC.Kdbx;
 
@@ -15,29 +17,73 @@ internal class KdbxXmlReader
     private readonly KdbxDatabase _db;
     private readonly ProtectedStream _ps;
     private readonly bool _isV4;
+    private readonly KdbxResourceLimits _limits;
+    private readonly CancellationToken _ct;
+    private long _binaryBytes;
+    private int _binaryCount;
+    private readonly HashSet<int> _presentIds = new();
+    private readonly HashSet<int> _referencedIds = new();
+    private readonly Queue<XElement> _protectedValues = new();
     private readonly IReadOnlyList<(bool IsProtected, byte[] Data)> _binaryPool; // V4: from inner header
 
     // _pool is set in ReadFrom: either _binaryPool (V4) or parsed from <Meta><Binaries> (V3)
     private List<(bool IsProtected, byte[] Data)> _pool = [];
 
     public KdbxXmlReader(KdbxDatabase db, ProtectedStream ps, bool isV4,
-                         IReadOnlyList<(bool IsProtected, byte[] Data)>? binaryPool = null)
+                         IReadOnlyList<(bool IsProtected, byte[] Data)>? binaryPool = null,
+                         KdbxResourceLimits? limits = null, CancellationToken ct = default)
     {
         _db = db;
         _ps = ps;
         _isV4 = isV4;
         _binaryPool = binaryPool ?? [];
+        _limits = limits ?? db.ResourceLimits.Snapshot();
+        _ct = ct;
     }
 
     public void ReadFrom(Stream stream)
     {
-        var xml = XDocument.Load(stream);
+        if (!stream.CanSeek) throw new NotSupportedException("XML input must be seekable.");
+        long start = stream.Position;
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersInDocument = _limits.MaxXmlCharacters,
+            CloseInput = false
+        };
+        using (var scan = XmlReader.Create(stream, settings))
+        {
+            int nodes = 0;
+            while (scan.Read())
+            {
+                _ct.ThrowIfCancellationRequested();
+                if (scan.Depth > _limits.MaxXmlDepth || ++nodes > _limits.MaxXmlNodes)
+                    throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX XML complexity limit exceeded.");
+            }
+        }
+        stream.Position = start;
+        using var reader = XmlReader.Create(stream, settings);
+        var xml = XDocument.Load(reader);
         var keePassFile = xml.Root
             ?? throw new InvalidDataException("Missing root XML element.");
 
+        if (keePassFile.Name != "KeePassFile") throw new InvalidDataException("Invalid KDBX XML root.");
+        foreach (var element in keePassFile.Descendants())
+        {
+            if (!string.Equals((string?)element.Attribute("Protected"), "True", StringComparison.OrdinalIgnoreCase)) continue;
+            if (element.Name != "Value" || element.Parent?.Name != "String" || element.Parent?.Parent?.Name != "Entry")
+                throw new NotSupportedException("Unsupported protected KDBX XML element.");
+            _protectedValues.Enqueue(element);
+        }
         if (_isV4)
         {
             _pool = [.. _binaryPool];
+            for (int i = 0; i < _pool.Count; i++)
+            {
+                ChargeBinary(_pool[i].Data.Length);
+                _presentIds.Add(i);
+            }
         }
         else
         {
@@ -45,12 +91,17 @@ internal class KdbxXmlReader
             _pool = ParseMetaBinaries(keePassFile.Element("Meta"));
         }
 
+        _ct.ThrowIfCancellationRequested();
         var meta = ParseMeta(keePassFile.Element("Meta"));
 
         var rootGroupEl = keePassFile.Element("Root")?.Element("Group")
             ?? throw new InvalidDataException("Missing <Root><Group> element.");
 
         var root = ParseGroup(rootGroupEl);
+        if (_protectedValues.Count != 0) throw new InvalidDataException("Unprocessed protected KDBX fields.");
+        _ct.ThrowIfCancellationRequested();
+        if (XmlLossGuard.HasUnsupportedContent(keePassFile, _isV4, _ct) || !_presentIds.SetEquals(_referencedIds))
+            _db.MarkUnsupportedContent();
         _db.SetupLoadedData(new DatabaseData(meta, root));
     }
 
@@ -89,7 +140,7 @@ internal class KdbxXmlReader
             list.Add(new CustomIcon
             {
                 Uuid = uuid,
-                Data = Convert.FromBase64String(data),
+                Data = DecodeBinary(data),
                 Name = iconEl.Element("Name")?.Value ?? "",
                 LastModificationTime = ParseDateNullable(iconEl.Element("LastModificationTime")?.Value),
             });
@@ -101,7 +152,7 @@ internal class KdbxXmlReader
     // <Meta><Binaries><Binary ID="N" Compressed="True/False">base64data</Binary></Binaries></Meta>
     // V3 has no in-memory protection flag for binaries → IsProtected = false.
 
-    private static List<(bool IsProtected, byte[] Data)> ParseMetaBinaries(XElement? metaEl)
+    private List<(bool IsProtected, byte[] Data)> ParseMetaBinaries(XElement? metaEl)
     {
         var pool = new List<(bool IsProtected, byte[] Data)>();
         var binariesEl = metaEl?.Element("Binaries");
@@ -110,13 +161,20 @@ internal class KdbxXmlReader
         foreach (var el in binariesEl.Elements("Binary"))
         {
             var idAttr = el.Attribute("ID");
-            if (idAttr == null || !int.TryParse(idAttr.Value, out int id)) continue;
+            if (idAttr == null || !int.TryParse(idAttr.Value, out int id) || id < 0 || id >= _limits.MaxBinaries || !_presentIds.Add(id))
+                throw new InvalidDataException("Invalid or duplicate KDBX binary ID.");
 
-            byte[] data = Convert.FromBase64String(el.Value);
+            byte[] data = DecodeBase64Bounded(el.Value);
 
             bool compressed = el.Attribute("Compressed")?.Value
                 .Equals("True", StringComparison.OrdinalIgnoreCase) ?? false;
-            if (compressed) data = Decompress(data);
+            if (compressed)
+            {
+                byte[] encoded = data;
+                try { data = Decompress(encoded); }
+                finally { CryptographicOperations.ZeroMemory(encoded); }
+            }
+            ChargeBinary(data.Length);
 
             // Ensure pool has enough slots (IDs may not be contiguous in theory)
             while (pool.Count <= id) pool.Add((false, []));
@@ -130,6 +188,7 @@ internal class KdbxXmlReader
 
     private Group ParseGroup(XElement el)
     {
+        _ct.ThrowIfCancellationRequested();
         var group = new Group
         {
             Uuid = ParseUuid(el.Element("UUID")?.Value),
@@ -159,6 +218,7 @@ internal class KdbxXmlReader
 
     private Entry ParseEntry(XElement el)
     {
+        _ct.ThrowIfCancellationRequested();
         var entry = new Entry
         {
             Uuid = ParseUuid(el.Element("UUID")?.Value),
@@ -172,6 +232,7 @@ internal class KdbxXmlReader
             AutoType = ParseAutoType(el.Element("AutoType")),
         };
 
+        var seenFields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var strEl in el.Elements("String"))
         {
             var key = strEl.Element("Key")?.Value ?? "";
@@ -184,15 +245,19 @@ internal class KdbxXmlReader
             string value;
             if (isProtected)
             {
+                if (!_protectedValues.TryDequeue(out var expected) || !ReferenceEquals(expected, valEl))
+                    throw new InvalidDataException("Unsupported protected field order.");
                 byte[] cipher = Convert.FromBase64String(valEl.Value);
                 byte[] plain = _ps.Process(cipher);
-                value = Encoding.UTF8.GetString(plain);
+                try { value = Encoding.UTF8.GetString(plain); }
+                finally { CryptographicOperations.ZeroMemory(plain); }
             }
             else
             {
                 value = valEl.Value;
             }
 
+            if (!seenFields.Add(key)) throw new InvalidDataException("Duplicate KDBX entry field.");
             entry.Strings[key] = new EntryString { Value = value, Protected = isProtected };
         }
 
@@ -204,9 +269,10 @@ internal class KdbxXmlReader
             if (valEl == null) continue;
 
             var refAttr = valEl.Attribute("Ref");
-            if (refAttr == null || !int.TryParse(refAttr.Value, out int idx)) continue;
-            if (idx < 0 || idx >= _pool.Count) continue;
+            if (refAttr == null || !int.TryParse(refAttr.Value, out int idx) || !_presentIds.Contains(idx))
+                throw new InvalidDataException("Invalid KDBX binary reference.");
 
+            _referencedIds.Add(idx);
             var (isProtected, data) = _pool[idx];
             entry.Binaries.Add(new EntryBinary { Name = key, Data = data, IsProtected = isProtected });
         }
@@ -316,12 +382,37 @@ internal class KdbxXmlReader
     private static long ParseLong(string? value, long defaultValue) =>
         long.TryParse(value, out long n) ? n : defaultValue;
 
-    private static byte[] Decompress(byte[] data)
+    private void ChargeBinary(int count)
+    {
+        _ct.ThrowIfCancellationRequested();
+        if (++_binaryCount > _limits.MaxBinaries || (_binaryBytes += count) > _limits.MaxBinaryBytes)
+            throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX decoded binary budget exceeded.");
+    }
+
+    private byte[] DecodeBase64Bounded(string value)
+    {
+        long symbols = 0;
+        foreach (char c in value) if (!char.IsWhiteSpace(c)) symbols++;
+        // Up to two padding bytes can reduce the decoded length.
+        if ((symbols / 4) * 3 > (long)_limits.MaxBinaryBytes + 2)
+            throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX binary exceeds its size limit.");
+        return Convert.FromBase64String(value);
+    }
+
+    private byte[] DecodeBinary(string value)
+    {
+        byte[] data = DecodeBase64Bounded(value);
+        try { ChargeBinary(data.Length); return data; }
+        catch { CryptographicOperations.ZeroMemory(data); throw; }
+    }
+
+    private byte[] Decompress(byte[] data)
     {
         using var input = new MemoryStream(data);
         using var gzip = new GZipStream(input, CompressionMode.Decompress);
-        using var output = new MemoryStream();
-        gzip.CopyTo(output);
+        using var output = new SensitiveMemoryStream();
+        BoundedInput.Copy(gzip, output, checked((int)(_limits.MaxBinaryBytes - _binaryBytes)), _ct);
         return output.ToArray();
     }
+
 }

@@ -21,7 +21,7 @@ internal interface IHeader
     // V4: always ChaCha20 — the actual value is in the inner header, written by KdbxWriter.
     ProtectedStreamAlgorithm InnerStreamAlgorithm { get; }
 
-    IKdf CreateKdf();
+    IKdf CreateKdf(KdbxResourceLimits? limits = null);
     SymmetricCipher CreateCipher(byte[] key);
 
     // Patches the outer-header inner-stream fields (V3 only).

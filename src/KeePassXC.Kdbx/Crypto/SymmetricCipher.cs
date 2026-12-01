@@ -88,10 +88,12 @@ internal class SymmetricCipher
 
     private Stream CreateAes128Stream(Stream inner, bool encrypt)
     {
-        var aes = Aes.Create();
+        using var aes = Aes.Create();
         aes.Mode = CipherMode.CBC;
         aes.Padding = PaddingMode.PKCS7;
-        aes.Key = _key[..16];
+        byte[] key = _key[..16];
+        try { aes.Key = key; }
+        finally { CryptographicOperations.ZeroMemory(key); }
         aes.IV = _iv;
         var transform = encrypt ? aes.CreateEncryptor() : aes.CreateDecryptor();
         return new CryptoStream(inner, transform, encrypt ? CryptoStreamMode.Write : CryptoStreamMode.Read);
@@ -99,7 +101,7 @@ internal class SymmetricCipher
 
     private Stream CreateAes256Stream(Stream inner, bool encrypt)
     {
-        var aes = Aes.Create();
+        using var aes = Aes.Create();
         aes.Mode = CipherMode.CBC;
         aes.Padding = PaddingMode.PKCS7;
         aes.Key = _key;
@@ -183,6 +185,7 @@ internal class SymmetricCipher
         private readonly bool _encrypt;
         private readonly MemoryStream _writeBuffer;
         private MemoryStream? _readBuffer;
+        private byte[]? _readPlaintext;
         private bool _disposed;
 
         public TwoFishCipherStream(Stream inner, PaddedBufferedBlockCipher cipher, bool encrypt)
@@ -190,7 +193,7 @@ internal class SymmetricCipher
             _inner = inner;
             _cipher = cipher;
             _encrypt = encrypt;
-            _writeBuffer = new MemoryStream();
+            _writeBuffer = new SensitiveMemoryStream();
         }
 
         public override bool CanRead => !_encrypt;
@@ -212,9 +215,14 @@ internal class SymmetricCipher
                 _inner.CopyTo(ms);
                 byte[] ct = ms.ToArray();
                 byte[] out_ = new byte[_cipher.GetOutputSize(ct.Length)];
-                int n = _cipher.ProcessBytes(ct, 0, ct.Length, out_, 0);
-                n += _cipher.DoFinal(out_, n);
-                _readBuffer = new MemoryStream(out_, 0, n);
+                try
+                {
+                    int n = _cipher.ProcessBytes(ct, 0, ct.Length, out_, 0);
+                    n += _cipher.DoFinal(out_, n);
+                    _readBuffer = new MemoryStream(out_, 0, n);
+                    _readPlaintext = out_;
+                }
+                catch { CryptographicOperations.ZeroMemory(out_); throw; }
             }
             return _readBuffer.Read(buffer, offset, count);
         }
@@ -231,18 +239,28 @@ internal class SymmetricCipher
             if (disposing && !_disposed)
             {
                 _disposed = true;
-                if (_encrypt)
+                try
                 {
-                    // Encrypt all buffered data with PKCS7 padding.
-                    byte[] input = _writeBuffer.ToArray();
-                    byte[] output = new byte[_cipher.GetOutputSize(input.Length)];
-                    int n = _cipher.ProcessBytes(input, 0, input.Length, output, 0);
-                    n += _cipher.DoFinal(output, n);
-                    _inner.Write(output, 0, n);
+                    if (_encrypt)
+                    {
+                        byte[] input = _writeBuffer.ToArray();
+                        try
+                        {
+                            byte[] output = new byte[_cipher.GetOutputSize(input.Length)];
+                            int n = _cipher.ProcessBytes(input, 0, input.Length, output, 0);
+                            n += _cipher.DoFinal(output, n);
+                            _inner.Write(output, 0, n);
+                        }
+                        finally { CryptographicOperations.ZeroMemory(input); }
+                    }
                 }
-                _writeBuffer.Dispose();
-                _readBuffer?.Dispose();
-                _inner.Dispose();
+                finally
+                {
+                    _writeBuffer.Dispose();
+                    _readBuffer?.Dispose();
+                    if (_readPlaintext is not null) CryptographicOperations.ZeroMemory(_readPlaintext);
+                    _inner.Dispose();
+                }
             }
             base.Dispose(disposing);
         }

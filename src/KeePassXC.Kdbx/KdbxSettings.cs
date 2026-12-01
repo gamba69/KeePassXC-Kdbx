@@ -43,22 +43,22 @@ public class KdbxSettings
 
     // ── Internal helpers ──────────────────────────────────────────────────────
 
-    internal static KdbxSettings FromHeader(IHeader header, ProtectedStreamAlgorithm innerAlgo) =>
+    internal static KdbxSettings FromHeader(IHeader header, ProtectedStreamAlgorithm innerAlgo, KdbxResourceLimits? limits = null) =>
         new()
         {
             Format = header.IsVersion4 ? KdbxFormat.Kdbx4 : KdbxFormat.Kdbx3,
             Cipher = SymmetricCipher.FromUuid(header.CipherId),
             IsCompressed = header.IsCompressed,
             InnerStreamAlgorithm = innerAlgo,
-            Kdf = header.CreateKdf(),
+            Kdf = header.CreateKdf(limits),
         };
 
     // Validates the settings and builds a fresh KdbxHeader (new random MasterSeed, IV, etc.).
     // Throws InvalidOperationException if the configuration is invalid (e.g. Argon2 with V3).
-    internal KdbxHeader ToHeader()
+    internal KdbxHeader ToHeader(KdbxResourceLimits? limits = null)
     {
         if (Format == KdbxFormat.Kdbx4)
-            return KdbxHeader.CreateNewV4(Cipher, Kdf, IsCompressed);
+            return KdbxHeader.CreateNewV4(Cipher, Kdf, IsCompressed, limits);
 
         if (Kdf is not AesKdf aesKdf)
             throw new InvalidOperationException(

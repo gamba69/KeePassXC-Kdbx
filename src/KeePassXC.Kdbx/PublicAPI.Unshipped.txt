@@ -1,2 +1,51 @@
 #nullable enable
+KeePassXC.Kdbx.Argon2Kdf.Argon2Kdf(byte[]! salt, int parallelism, int memoryKib, int iterations) -> void
 KeePassXC.Kdbx.CompositeKey.AddComponent(byte[]! component) -> KeePassXC.Kdbx.CompositeKey!
+KeePassXC.Kdbx.KdbxResourceLimits
+KeePassXC.Kdbx.KdbxResourceLimits.KdbxResourceLimits() -> void
+KeePassXC.Kdbx.KdbxDatabase.ResourceLimits.get -> KeePassXC.Kdbx.KdbxResourceLimits!
+KeePassXC.Kdbx.KdbxDatabase.ResourceLimits.set -> void
+KeePassXC.Kdbx.AesKdf.AesKdf(byte[]! seed, ulong rounds, KeePassXC.Kdbx.KdbxResourceLimits! limits) -> void
+KeePassXC.Kdbx.Argon2Kdf.Argon2Kdf(byte[]! salt, int parallelism, int memoryKib, int iterations, KeePassXC.Kdbx.Argon2Type type, KeePassXC.Kdbx.KdbxResourceLimits! limits) -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxArgon2MemoryKib.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxArgon2MemoryKib.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxArgon2Iterations.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxArgon2Iterations.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxArgon2Parallelism.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxArgon2Parallelism.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxArgon2Work.get -> long
+KeePassXC.Kdbx.KdbxResourceLimits.MaxArgon2Work.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxAesRounds.get -> ulong
+KeePassXC.Kdbx.KdbxResourceLimits.MaxAesRounds.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxFileBytes.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxFileBytes.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxPayloadBytes.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxPayloadBytes.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxBlockBytes.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxBlockBytes.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxBlocks.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxBlocks.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxXmlDepth.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxXmlDepth.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxXmlCharacters.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxXmlCharacters.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxXmlNodes.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxXmlNodes.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxBinaries.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxBinaries.set -> void
+KeePassXC.Kdbx.KdbxResourceLimits.MaxBinaryBytes.get -> int
+KeePassXC.Kdbx.KdbxResourceLimits.MaxBinaryBytes.set -> void
+KeePassXC.Kdbx.CompositeKey.Dispose() -> void
+KeePassXC.Kdbx.KdbxDatabase.HasUnsupportedContent.get -> bool
+KeePassXC.Kdbx.KdbxErrorCode
+KeePassXC.Kdbx.KdbxException
+KeePassXC.Kdbx.KdbxException.Code.get -> KeePassXC.Kdbx.KdbxErrorCode
+KeePassXC.Kdbx.KdbxErrorCode.Authentication = 0 -> KeePassXC.Kdbx.KdbxErrorCode
+KeePassXC.Kdbx.KdbxErrorCode.Integrity = 1 -> KeePassXC.Kdbx.KdbxErrorCode
+KeePassXC.Kdbx.KdbxErrorCode.Format = 2 -> KeePassXC.Kdbx.KdbxErrorCode
+KeePassXC.Kdbx.KdbxErrorCode.Unsupported = 3 -> KeePassXC.Kdbx.KdbxErrorCode
+KeePassXC.Kdbx.KdbxErrorCode.ResourceLimit = 4 -> KeePassXC.Kdbx.KdbxErrorCode
+KeePassXC.Kdbx.KdbxErrorCode.Conflict = 5 -> KeePassXC.Kdbx.KdbxErrorCode
+KeePassXC.Kdbx.KdbxErrorCode.Credential = 6 -> KeePassXC.Kdbx.KdbxErrorCode
+KeePassXC.Kdbx.KdbxErrorCode.DataLossRisk = 7 -> KeePassXC.Kdbx.KdbxErrorCode
+virtual KeePassXC.Kdbx.CompositeKey.Dispose(bool disposing) -> void

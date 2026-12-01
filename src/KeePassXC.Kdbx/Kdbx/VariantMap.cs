@@ -97,22 +97,10 @@ internal class VariantMap
         return ms.ToArray();
     }
 
+    internal bool HasOtherKeys(params string[] allowed) => _data.Keys.Any(key => !allowed.Contains(key, StringComparer.Ordinal));
+
     public bool TryGetValue(string key, out object? value) => _data.TryGetValue(key, out value);
 
     public object this[string key] => _data[key];
 
-    public string Dump()
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (var (k, v) in _data)
-        {
-            string display = v switch
-            {
-                byte[] b => $"[{b.Length} bytes] {BitConverter.ToString(b)}",
-                _ => v.ToString() ?? "(null)"
-            };
-            sb.AppendLine($"  {k} = {display}");
-        }
-        return sb.ToString();
-    }
 }

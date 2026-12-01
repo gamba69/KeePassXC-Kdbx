@@ -1,13 +1,54 @@
 # Security and limitations
 
-This is an early development baseline, not a completed security audit. Work on copies of databases. The current read policy limits Argon2 to 1 GiB, 1–1024 iterations and 1–64 lanes, with memory at least eight KiB per lane. The product of memory in KiB and iterations may not exceed 104,857,600 KiB-passes (100 GiB-passes), retaining the previous worst-case work bound. This is an approximate work budget, not a runtime guarantee. AES-KDF is limited to 100 million rounds. These are deliberate interim limits, not limits imposed by the KDBX specification; some legitimate existing databases may exceed them. Argon2 version 1.3 only; optional secret/associated data rejected rather than silently ignored. Outer header limited to 16 MiB total and 4 MiB per field. Variant dictionary sizes are validated against the input buffer.
+This is a development library, not a completed security audit. Use only synthetic or disposable copies of databases until the release gates are satisfied. The current model does not implement every KDBX property. A conservative vocabulary guard prevents public file saves when it detects unsupported content; this is not proof of lossless round-trip coverage.
 
-Known remaining review items:
+## Resource policy
 
-- Complete bounded reading, authenticated block lengths, decompression limits, XML depth and binary attachments; input remains potentially resource-intensive.
-- KDF cancellation, cumulative resource budgets, disposal on all failure paths and systematic zeroization. Managed strings cannot be reliably erased. Clearing selected buffers is not a proof of full zeroization.
-- Atomic save and recovery, unknown XML/CustomData preservation, version semantics, metadata fidelity, KDF salt regeneration and diagnostics review.
-- Independent compatibility matrices with KeePassXC, hardware key integration and actual passkey/TOTP operation. Do not treat internal round trips as proof of interoperability.
-- The inherited skipped diagnostic test is for public synthetic fixtures only. Never log real credentials or key material.
+Set `KdbxDatabase.ResourceLimits` or its properties before an operation. KDF constructors accept the same policy explicitly when needed. Defaults are deliberate implementation limits, not KDBX specification limits:
 
-Do not use this version for a production vault until the above gates are addressed.
+| Resource | Default |
+| --- | --- |
+| Argon2 memory | 1 GiB (minimum 8 KiB per lane) |
+| Argon2 iterations | 1024 |
+| Argon2 parallelism | 64 lanes |
+| Argon2 memory × iterations | 104,857,600 KiB-passes (100 GiB-passes) |
+| AES-KDF rounds | 100,000,000 |
+| Encoded database file | 256 MiB |
+| Decoded payload | 256 MiB |
+| Encoded block | 16 MiB |
+| Payload blocks, including terminator | 65,536 |
+| XML depth | 128 (configurable up to 256) |
+| XML characters | 64 Mi characters |
+| XML reader nodes | 2,000,000 |
+| Stored binaries and custom icons | 10,000 objects / 128 MiB aggregate decoded data |
+| Outer header (fixed) | 16 MiB total / 4 MiB per field |
+| Key-file input (fixed) | 16 MiB |
+
+Argon2 version 1.3 only; optional secret and associated data are rejected. The memory-times-iterations budget is an approximate work limit, not a runtime guarantee. The policy does not bound total process working set; decoded data, XML DOM, model and cryptographic work areas can coexist. Limits are primarily enforced on read. Saving checks KDF policy, model graph complexity and binary budget before serialization, and encoded file size before replacing the destination; it does not yet apply all read-side XML/payload limits to the generated document. Only seekable KDBX input is supported. Do not change the policy or model concurrently with an operation. Key files can be arbitrary binary data, as required by KeePass conventions.
+
+## Integrity and saving
+
+KDBX 4 outer-header SHA is checked before key derivation; HMAC is verified before payload decryption, including the empty terminator. KDBX 3 checks its sequential blocks and terminal hash, but its legacy framing is not equivalent to KDBX 4 authenticated encryption. Both standard and legacy alternate AES-KDF identifiers are accepted; writes use the standard identifier. Source references: [KDBX specification](https://keepass.info/help/kb/kdbx.html) and [KeePassXC AES-KDF implementation](https://github.com/keepassxreboot/keepassxc/blob/develop/src/crypto/kdf/AesKdf.cpp).
+
+Save operations use a unique same-directory temporary file, flush it to disk, then replace or move it into place. No delete-then-write fallback is used. Serialization or policy failure before replacement preserves an existing destination and the in-memory path association. This is not a crash-consistency guarantee for every filesystem; network filesystem behavior, OS replacement errors and directory metadata durability require host policy and backups. Temporary cleanup is best effort; an orphan temporary file can contain incomplete encrypted data. Do not use shared or attacker-controlled directories. Cancellation is checked before replacement; a committed save is not rolled back on late cancellation.
+
+## Conflict detection and loss prevention
+
+The SHA-256 fingerprint covers encrypted file bytes, not timestamps. A tracked destination must match the last successfully opened or saved file, before serialization and immediately before replacement. An unrelated existing destination is refused; a new destination uses no-overwrite move. A process-wide short commit gate serializes destination checks and renames performed by this library. This is optimistic concurrency, not an OS-wide compare-and-swap: other processes, symlinks/hardlinks, network filesystems, and a race between the final check and rename remain host concerns. No force-overwrite switch is provided. A failed reload restores the previous in-memory model and fingerprint. The exposed mutable model is not thread-safe; callers must serialize their own model access. Dispose waits for active file operations; competing file operations are rejected.
+
+Unknown XML elements/attributes, duplicate singleton fields, unsupported header extensions/KDF dictionary keys, unreferenced binary pool entries, reordered groups/entries and selected unsupported value encodings mark the database as non-saveable. Protected unknown XML may already cause a read failure. The guard is conservative and incomplete; many valid external vaults are expected to be read-only until full format support. The guard also refuses detected KDBX 4-to-3 downgrades and protected binary output to KDBX 3. Key-file generation never overwrites an existing destination; a same-directory temporary key file is flushed and moved without overwrite. Its cleanup is best effort; use a private directory, with restrictive ACLs on Windows. Unix key-file creation requests owner-only permissions.
+
+## Dependency policy
+
+Runtime cryptography remains BouncyCastle.Cryptography 2.6.2 and .NET built-in cryptography. Build/test-only dependencies remain pinned in Directory.Packages.props. Restore explicitly enables NuGet Audit for all dependencies at low severity or higher, using nuget.org as its audit source. NU1900–NU1905 are errors. A successful restore does not constitute a source-code or supply-chain audit; advisory database freshness and package provenance still require release review. See [Microsoft NuGet Audit documentation](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages). This patch does not upgrade BouncyCastle or claim a clean executed dependency scan.
+
+## Sensitive data
+
+Selected composite/derived/encryption keys, plaintext byte arrays, intermediate hashes and owned stream buffers are explicitly cleared. Secret-dumping diagnostics have been removed. Managed strings, XML/model objects, earlier buffers from stream growth, runtime/OS copies and BouncyCastle engine internals are not guaranteed erasable. Do not log exceptions or decrypted content indiscriminately. No full zeroization or memory-forensics guarantee is claimed. A database owns an independent snapshot of its composite key. Explicit disposal clears the owned key components, detaches the model and releases its model/index references. Caller-owned keys and externally retained model references are not erased. Dispose caller-owned CompositeKey instances explicitly. No finalizer or full managed-heap zeroization guarantee is provided.
+
+## Remaining release gates
+
+- KDF cancellation during individual transformations, concurrency/resource admission control, full streaming and bounded writing, comprehensive memory and dependency source review, systematic parser fuzzing and complete error taxonomy.
+- Full lossless format/model support, unknown XML/CustomData preservation or explicit rejection, KDBX version semantics, metadata fidelity and independent interoperability.
+- Real KeePassXC-generated compatibility fixtures, functional TOTP/passkey and hardware challenge-response verification. KDF identifiers alone do not establish hardware compatibility.
+- Windows Native AOT, full regression suite, file-replacement fault injection and long-running memory/performance tests for the current revision. Do not infer a successful current build from older reports.

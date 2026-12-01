@@ -31,20 +31,54 @@ public static class KeyFile
     /// <summary>
     /// Generates a new random key file and writes it to <paramref name="path"/>.
     /// </summary>
-    /// <param name="path">The path at which to create or overwrite the key file.</param>
+    /// <param name="path">The path at which to create a new key file. Existing files are never overwritten.</param>
     /// <param name="format">The key-file format.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="format"/> is not supported.</exception>
     /// <exception cref="IOException">The key file cannot be written.</exception>
     public static void Generate(string path, KeyFileFormat format = KeyFileFormat.Xml)
     {
         var key32 = RandomNumberGenerator.GetBytes(32);
-        var bytes = format switch
+        byte[]? bytes = null;
+        try
         {
-            KeyFileFormat.Xml => BuildXml(key32),
-            KeyFileFormat.Raw => key32,
-            _ => throw new ArgumentOutOfRangeException(nameof(format)),
-        };
-        File.WriteAllBytes(path, bytes);
+            bytes = format switch
+            {
+                KeyFileFormat.Xml => BuildXml(key32),
+                KeyFileFormat.Raw => key32,
+                _ => throw new ArgumentOutOfRangeException(nameof(format)),
+            };
+            string target = Path.GetFullPath(path);
+            if (File.Exists(target) || Directory.Exists(target)) throw new IOException("Key-file destination already exists.");
+            string temporary = Path.Combine(Path.GetDirectoryName(target)!, $".key-{Guid.NewGuid():N}.tmp");
+            bool created = false;
+            try
+            {
+                var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+                if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                using (var stream = new FileStream(temporary, options))
+                {
+                    created = true;
+                    stream.Write(bytes);
+                    stream.Flush(flushToDisk: true);
+                }
+                File.Move(temporary, target);
+                created = false;
+            }
+            finally
+            {
+                if (created)
+                {
+                    try { File.Delete(temporary); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key32);
+            if (bytes is not null) CryptographicOperations.ZeroMemory(bytes);
+        }
     }
 
     private static byte[] BuildXml(byte[] key32)
@@ -57,8 +91,8 @@ public static class KeyFile
                 new XElement("Key",
                     new XElement("Data", Convert.ToBase64String(key32)))));
 
-        using var ms = new MemoryStream();
-        using (var writer = new System.Xml.XmlTextWriter(ms, Encoding.UTF8) { Formatting = System.Xml.Formatting.Indented })
+        using var ms = new SensitiveMemoryStream();
+        using (var writer = System.Xml.XmlWriter.Create(ms, new System.Xml.XmlWriterSettings { Encoding = Encoding.UTF8, Indent = true, CloseOutput = false }))
             doc.Save(writer);
         return ms.ToArray();
     }

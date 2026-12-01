@@ -191,7 +191,7 @@ public class KeyFileTests : IDisposable
         var invalidFirstCharacter = validHash[0] == '0' ? '1' : '0';
         var keyPath = WriteXmlV2KeyFile(key32, invalidFirstCharacter + validHash[1..]);
 
-        Assert.Throws<InvalidDataException>(() => new CompositeKey().AddKeyFile(keyPath));
+        Assert.Equal(KdbxErrorCode.Credential, Assert.Throws<KdbxException>(() => new CompositeKey().AddKeyFile(keyPath)).Code);
     }
 
     [Fact]

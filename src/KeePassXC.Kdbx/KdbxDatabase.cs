@@ -24,15 +24,18 @@ public sealed class KdbxDatabase : IDisposable
     /// Gets the database metadata.
     /// </summary>
     /// <exception cref="InvalidOperationException">The database has not been created or opened.</exception>
-    public Metadata Metadata => _data?.Metadata ?? throw new InvalidOperationException("Database is not open.");
+    public Metadata Metadata { get { EnsureActive(); return _data?.Metadata ?? throw new InvalidOperationException("Database is not open."); } }
 
     /// <summary>
     /// Gets the root group.
     /// </summary>
     /// <exception cref="InvalidOperationException">The database has not been created or opened.</exception>
-    public Group RootGroup => _data?.RootGroup ?? throw new InvalidOperationException("Database is not open.");
+    public Group RootGroup { get { EnsureActive(); return _data?.RootGroup ?? throw new InvalidOperationException("Database is not open."); } }
 
     private DatabaseData? _data;
+
+    /// <summary>Gets or sets the resource policy for opening and saving databases.</summary>
+    public KdbxResourceLimits ResourceLimits { get; set; } = new();
 
     /// <summary>
     /// Gets or sets the settings used when saving the database.
@@ -50,6 +53,36 @@ public sealed class KdbxDatabase : IDisposable
     public bool HasChanges { get; private set; }
 
     private CompositeKey _key = new();
+    private readonly object _operationGate = new();
+    private static readonly object CommitGate = new();
+    private volatile bool _disposed;
+    private byte[]? _fileFingerprint;
+    private string? _fingerprintPath;
+
+    /// <summary>True if reading detected data the current writer cannot preserve. Saving is refused.</summary>
+    public bool HasUnsupportedContent { get; private set; }
+
+    private void EnsureActive() => ObjectDisposedException.ThrowIf(_disposed, this);
+
+    internal void MarkUnsupportedContent() => HasUnsupportedContent = true;
+
+    // Serialize operations on one database; callers must also avoid mutating the exposed model during I/O.
+    private void RunOperation(Action action)
+    {
+        if (!Monitor.TryEnter(_operationGate))
+            throw new KdbxException(KdbxErrorCode.Conflict);
+        try
+        {
+            EnsureActive();
+            try { action(); }
+            catch (Exception ex) when (KdbxFailure.TryClassify(ex, out _))
+            {
+                KdbxFailure.TryClassify(ex, out var code);
+                throw new KdbxException(code);
+            }
+        }
+        finally { Monitor.Exit(_operationGate); }
+    }
 
     internal CompositeKey Key => _key;
 
@@ -65,10 +98,10 @@ public sealed class KdbxDatabase : IDisposable
     /// <summary>
     /// Initializes a database with a composite key.
     /// </summary>
-    /// <param name="key">The composite key used to unlock the database.</param>
+    /// <param name="key">The caller-owned composite key; an independent snapshot is taken.</param>
     public KdbxDatabase(CompositeKey key)
     {
-        _key = key;
+        _key = (key ?? throw new ArgumentNullException(nameof(key))).Copy();
     }
 
     /// <summary>
@@ -84,11 +117,11 @@ public sealed class KdbxDatabase : IDisposable
     /// Initializes a database associated with a file path and composite key.
     /// </summary>
     /// <param name="path">The path to the KDBX file.</param>
-    /// <param name="key">The composite key used to unlock the database.</param>
+    /// <param name="key">The caller-owned composite key; an independent snapshot is taken.</param>
     public KdbxDatabase(string path, CompositeKey key)
     {
         FileInfo = new(path);
-        _key = key;
+        _key = (key ?? throw new ArgumentNullException(nameof(key))).Copy();
     }
 
     /// <summary>
@@ -132,7 +165,8 @@ public sealed class KdbxDatabase : IDisposable
     /// <returns>The initialized database.</returns>
     public static KdbxDatabase Create(string password, KdbxSettings? settings)
     {
-        var db = new KdbxDatabase(new CompositeKey(password));
+        using var key = new CompositeKey(password);
+        var db = new KdbxDatabase(key);
         db.Settings = settings ?? new KdbxSettings();
         db.Version = db.Settings.Format == KdbxFormat.Kdbx4 ? new KdbxVersion(4, 1) : new KdbxVersion(3, 1);
         db._data = new DatabaseData(new Metadata(), new Group { Name = "Root" });
@@ -159,7 +193,8 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="IOException">The key file cannot be read.</exception>
     public static KdbxDatabase Create(string password, string keyFile, KdbxSettings? settings)
     {
-        var db = new KdbxDatabase(new CompositeKey(password, keyFile));
+        using var key = new CompositeKey(password, keyFile);
+        var db = new KdbxDatabase(key);
         db.Settings = settings ?? new KdbxSettings();
         db.Version = db.Settings.Format == KdbxFormat.Kdbx4 ? new KdbxVersion(4, 1) : new KdbxVersion(3, 1);
         db._data = new DatabaseData(new Metadata(), new Group { Name = "Root" });
@@ -177,15 +212,14 @@ public sealed class KdbxDatabase : IDisposable
     /// <param name="keyFile">The optional path to a key file.</param>
     /// <returns>The opened database.</returns>
     /// <exception cref="IOException">The database or key file cannot be read.</exception>
-    /// <exception cref="InvalidDataException">The file is not a valid or supported KDBX database.</exception>
-    /// <exception cref="CryptographicException">The database cannot be decrypted.</exception>
+    /// <exception cref="KdbxException">The database is malformed, unsupported, exceeds limits, or cannot be authenticated.</exception>
     public static KdbxDatabase Open(string path, string password, string? keyFile = null)
     {
         var db = keyFile != null
                ? new KdbxDatabase(path, password, keyFile)
                : new KdbxDatabase(path, password);
-        db.Open();
-        return db;
+        try { db.Open(); return db; }
+        catch { db.Dispose(); throw; }
     }
 
     /// <summary>
@@ -193,16 +227,55 @@ public sealed class KdbxDatabase : IDisposable
     /// </summary>
     /// <exception cref="InvalidOperationException">No file path is associated with the database.</exception>
     /// <exception cref="IOException">The database file cannot be read.</exception>
-    /// <exception cref="InvalidDataException">The file is not a valid or supported KDBX database.</exception>
-    /// <exception cref="CryptographicException">The database cannot be decrypted.</exception>
-    public void Open()
-    {
-        if (FileInfo == null)
-            throw new InvalidOperationException("No file path set.");
+    /// <exception cref="KdbxException">The database is malformed, unsupported, exceeds limits, or cannot be authenticated.</exception>
+    public void Open() => RunOperation(() => OpenCore(CancellationToken.None));
 
-        using var stream = FileInfo.OpenRead();
-        new KdbxReader(this).ReadFrom(stream);
-        HasChanges = false;
+    private void OpenCore(CancellationToken ct)
+    {
+        if (FileInfo == null) throw new InvalidOperationException("No file path set.");
+        string path = FileInfo.FullName;
+        var previousData = _data;
+        var previousSettings = Settings;
+        var previousVersion = Version;
+        bool previousChanges = HasChanges;
+        bool previousUnsupported = HasUnsupportedContent;
+        byte[]? previousFingerprint = _fileFingerprint;
+        string? previousFingerprintPath = _fingerprintPath;
+        var limits = ResourceLimits.Snapshot();
+        try
+        {
+            HasUnsupportedContent = false;
+            byte[] fingerprint;
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                fingerprint = FileFingerprint.Compute(stream, limits.MaxFileBytes, ct);
+                stream.Position = 0;
+                try { new KdbxReader(this, ct).ReadFrom(stream); }
+                catch (Exception ex) when (ex is ArgumentException or OverflowException or InvalidCastException or KeyNotFoundException)
+                {
+                    throw KdbxFailure.Mark(KdbxErrorCode.Format, "Invalid KDBX data.");
+                }
+            }
+            FileFingerprint.RequireMatch(path, fingerprint, limits.MaxFileBytes, ct);
+            _fileFingerprint = fingerprint;
+            _fingerprintPath = path;
+            HasChanges = false;
+            if (previousData is not null && !ReferenceEquals(previousData, _data)) Detach(previousData);
+        }
+        catch
+        {
+            if (_data is not null && !ReferenceEquals(previousData, _data)) Detach(_data);
+            _data = previousData;
+            Settings = previousSettings;
+            Version = previousVersion;
+            HasChanges = previousChanges;
+            HasUnsupportedContent = previousUnsupported;
+            _fileFingerprint = previousFingerprint;
+            _fingerprintPath = previousFingerprintPath;
+            _entryIndex.Clear();
+            if (previousData is not null) WireDatabase(previousData.RootGroup);
+            throw;
+        }
     }
 
     /// <summary>
@@ -214,24 +287,18 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="IOException">The database file cannot be written.</exception>
     public void Save()
     {
-        if (FileInfo == null)
-            throw new InvalidOperationException("No file path set.");
-
-        using var stream = FileInfo.Open(FileMode.Create);
-        new KdbxWriter(this).WriteTo(stream);
-        HasChanges = false;
+        RunOperation(() => SaveTo(RequirePath(), CancellationToken.None));
     }
 
     /// <summary>
-    /// Associates the database with a new path and saves it.
+    /// Saves the database to a new path, refusing to replace an unrelated existing file.
     /// </summary>
     /// <param name="path">The destination file path.</param>
     /// <exception cref="InvalidOperationException">The settings are invalid for the selected format.</exception>
     /// <exception cref="IOException">The database file cannot be written.</exception>
     public void SaveAs(string path)
     {
-        FileInfo = new FileInfo(path);
-        Save();
+        RunOperation(() => SaveTo(path, CancellationToken.None));
     }
 
     /// <summary>
@@ -241,16 +308,11 @@ public sealed class KdbxDatabase : IDisposable
     /// <returns>A task that represents the asynchronous operation.</returns>
     /// <exception cref="InvalidOperationException">No file path is associated with the database.</exception>
     /// <exception cref="IOException">The database file cannot be read.</exception>
-    /// <exception cref="InvalidDataException">The file is not a valid or supported KDBX database.</exception>
-    /// <exception cref="CryptographicException">The database cannot be decrypted.</exception>
+    /// <exception cref="KdbxException">The database is malformed, unsupported, exceeds limits, or cannot be authenticated.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public async Task OpenAsync(CancellationToken ct = default)
     {
-        if (FileInfo == null)
-            throw new InvalidOperationException("No file path set.");
-        byte[] bytes = await File.ReadAllBytesAsync(FileInfo.FullName, ct);
-        new KdbxReader(this).ReadFrom(new MemoryStream(bytes));
-        HasChanges = false;
+        await Task.Run(() => RunOperation(() => OpenCore(ct)), ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -265,16 +327,11 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public async Task SaveAsync(CancellationToken ct = default)
     {
-        if (FileInfo == null)
-            throw new InvalidOperationException("No file path set.");
-        using var ms = new MemoryStream();
-        new KdbxWriter(this).WriteTo(ms);
-        await File.WriteAllBytesAsync(FileInfo.FullName, ms.ToArray(), ct);
-        HasChanges = false;
+        await Task.Run(() => RunOperation(() => SaveTo(RequirePath(), ct)), ct).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Associates the database with a new path and asynchronously saves it.
+    /// Asynchronously saves to a new path, refusing to replace an unrelated existing file.
     /// </summary>
     /// <param name="path">The destination file path.</param>
     /// <param name="ct">A token used to cancel file writing.</param>
@@ -284,8 +341,70 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public async Task SaveAsAsync(string path, CancellationToken ct = default)
     {
-        FileInfo = new FileInfo(path);
-        await SaveAsync(ct);
+        await Task.Run(() => RunOperation(() => SaveTo(path, ct)), ct).ConfigureAwait(false);
+    }
+
+    private string RequirePath() => FileInfo?.FullName ?? throw new InvalidOperationException("No file path set.");
+
+    private void SaveTo(string path, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (HasUnsupportedContent || (_fileFingerprint is not null && Version.Major == 4 && Settings.Format == KdbxFormat.Kdbx3))
+            throw new KdbxException(KdbxErrorCode.DataLossRisk);
+        // The temporary file is on the same filesystem as the destination. Never delete the old
+        // vault before replacement. Fail closed on filesystems that do not support replacement.
+        var limits = ResourceLimits.Snapshot();
+        if (Settings.Kdf is Argon2Kdf argon && (argon.MemoryKib > limits.MaxArgon2MemoryKib ||
+            argon.Iterations > limits.MaxArgon2Iterations || argon.Parallelism > limits.MaxArgon2Parallelism ||
+            (long)argon.MemoryKib * argon.Iterations > limits.MaxArgon2Work) ||
+            Settings.Kdf is AesKdf aes && aes.Rounds > limits.MaxAesRounds)
+            throw new KdbxException(KdbxErrorCode.ResourceLimit);
+        var destination = new FileInfo(path);
+        bool tracked = _fileFingerprint is not null && FileFingerprint.SamePath(destination.FullName, _fingerprintPath);
+        void VerifyDestination()
+        {
+            if (tracked) FileFingerprint.RequireMatch(destination.FullName, _fileFingerprint!, limits.MaxFileBytes, ct);
+            else if (File.Exists(destination.FullName) || Directory.Exists(destination.FullName))
+                throw new KdbxException(KdbxErrorCode.Conflict);
+        }
+        lock (CommitGate) VerifyDestination();
+        string temporary = Path.Combine(destination.DirectoryName!, $".kdbx-{Guid.NewGuid():N}.tmp");
+        bool created = false;
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                new KdbxWriter(this).WriteTo(stream, ct);
+                if (stream.Length > limits.MaxFileBytes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX output exceeds its size limit.");
+                stream.Flush(flushToDisk: true);
+            }
+            byte[] fingerprint;
+            using (var stream = File.OpenRead(temporary))
+                fingerprint = FileFingerprint.Compute(stream, limits.MaxFileBytes, ct);
+            lock (CommitGate)
+            {
+                VerifyDestination();
+                ct.ThrowIfCancellationRequested();
+                if (tracked) File.Replace(temporary, destination.FullName, null);
+                else File.Move(temporary, destination.FullName);
+            }
+            created = false;
+            _fileFingerprint = fingerprint;
+            _fingerprintPath = destination.FullName;
+            Version = Settings.Format == KdbxFormat.Kdbx4 ? new KdbxVersion(4, 1) : new KdbxVersion(3, 1);
+            FileInfo = destination;
+            HasChanges = false;
+        }
+        finally
+        {
+            if (created)
+            {
+                try { File.Delete(temporary); }
+                catch (IOException) { } // Preserve the original failure; orphan contains encrypted data only (possibly incomplete).
+                catch (UnauthorizedAccessException) { }
+            }
+        }
     }
 
     // ── IDisposable ───────────────────────────────────────────────────────────
@@ -294,8 +413,10 @@ public sealed class KdbxDatabase : IDisposable
     {
         if (disposing)
         {
-            _key.Zeroize();
+            _key.Dispose();
+            if (_data is not null) Detach(_data);
             _data = null;
+            _entryIndex.Clear();
         }
     }
 
@@ -304,8 +425,30 @@ public sealed class KdbxDatabase : IDisposable
     /// </summary>
     public void Dispose()
     {
-        Dispose(true);
+        lock (_operationGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            Dispose(true);
+            _fileFingerprint = null;
+            _fingerprintPath = null;
+        }
         GC.SuppressFinalize(this);
+    }
+
+    // Detached model objects remain caller-owned; never overwrite their arrays or managed strings.
+    private static void Detach(DatabaseData data)
+    {
+        var pending = new Stack<Group>();
+        var seen = new HashSet<Group>(ReferenceEqualityComparer.Instance);
+        pending.Push(data.RootGroup);
+        while (pending.TryPop(out var group))
+        {
+            if (!seen.Add(group)) continue;
+            group.SetDatabase(null);
+            foreach (var entry in group.Entries) entry.SetDatabase(null);
+            foreach (var child in group.Groups) pending.Push(child);
+        }
     }
 
     // ── Reference resolution ──────────────────────────────────────────────────

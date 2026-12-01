@@ -133,8 +133,11 @@ public class Group
     /// <exception cref="InvalidOperationException">The group already has a parent.</exception>
     public void AddGroup(Group group)
     {
-        if (group.ParentGroup != null)
-            throw new InvalidOperationException("Group is already in a group.");
+        ArgumentNullException.ThrowIfNull(group);
+        if (ReferenceEquals(this, group) || group.IsAncestorOf(this))
+            throw new InvalidOperationException("A group cannot contain itself or an ancestor.");
+        if (group.ParentGroup != null || group._db != null)
+            throw new InvalidOperationException("Group is already in a database or group.");
         _groups.Add(group);
         group.SetParentGroup(this);
         group.SetDatabaseRecursive(_db);
@@ -312,11 +315,9 @@ public class Group
     /// <returns><see langword="true"/> if this group is an ancestor; otherwise, <see langword="false"/>.</returns>
     public bool IsAncestorOf(Group group)
     {
-        var current = group;
-        while (current._pg != null)
+        for (var current = group._pg; current != null; current = current._pg)
         {
-            if (current == this) return true;
-            current = current._pg;
+            if (ReferenceEquals(current, this)) return true;
         }
         return false;
     }

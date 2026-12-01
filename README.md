@@ -8,7 +8,13 @@ Independent .NET 10 library for reading, creating and writing KeePass KDBX datab
 
 ## Development status
 
-This is an early independent development baseline. The library derives from the MIT-licensed project documented in [UPSTREAM.md](UPSTREAM.md). All library and original test source is vendored; builds do not retrieve source from that project. Do not use this development version to modify the only copy of a real database. Full interoperability, security review and Native AOT validation are release gates, not established claims.
+This is an early independent development baseline. The library derives from the MIT-licensed project documented in [UPSTREAM.md](UPSTREAM.md). The library and inherited functional tests are vendored; builds do not retrieve source from that project. Do not use this development version to modify the only copy of a real database. Full interoperability, security review and Native AOT validation are release gates, not established claims.
+
+## Safe file operations
+
+`CompositeKey` is caller-owned and disposable. Database constructors take a private snapshot; disposing the original key or another database does not invalidate that snapshot. Use `using` for both objects. `Open`/`Save` operations on the same database cannot overlap; do not mutate the model or settings while I/O is active.
+
+`Save` verifies the source content fingerprint. `SaveAs` refuses unrelated existing destinations. `HasUnsupportedContent` indicates that this development writer has detected unpreserved content; such databases can be inspected but cannot be saved. Most real KeePassXC vaults contain metadata beyond the current writer and may be read-only until the format-compliance stage. `KdbxException.Code` identifies classified failures; ordinary I/O, cancellation and programming errors retain their standard types. See [API.md](API.md) and [SECURITY.md](SECURITY.md).
 
 ## Build
 
@@ -18,7 +24,7 @@ Prerequisites: .NET 10 SDK, Windows x64 and Visual Studio C++ build tools (Deskt
 build.bat
 ```
 
-One command performs source validation, restore, Release compilation, inherited unit tests and regression tests, public API integration tests, Native AOT publish and execution, NuGet pack and package identity/license verification. It stops on the first failure. No publishing or Git operations occur. `build.bat -NoPause` is suitable for automation. `-ValidateOnly` checks source structure; `-SkipAot` is a local developer override and does not constitute release validation.
+One command performs source validation, restore with direct/transitive NuGet advisory audit, Release compilation, inherited unit tests and regression tests, public API integration tests, Native AOT publish and execution, NuGet pack and package identity/license verification. It stops on the first failure. No publishing or Git operations occur. `build.bat -NoPause` is suitable for automation. `-ValidateOnly` checks source structure; `-SkipAot` is a local developer override and does not constitute release validation.
 
 Outputs: `dist/KeePassXC.Kdbx.<version>.nupkg`, symbols, SHA-256 sidecar, test results under `artifacts/test-results/`, and AOT executable plus synthetic fixtures under `publish/aot-smoke/`. The version is defined only in `Directory.Build.props`.
 
@@ -38,6 +44,21 @@ db.SaveAs("example.kdbx");
 ```
 
 For external credentials, `CompositeKey.AddComponent(byte[])` accepts an already-derived 32-byte component and copies it. It does not implement hardware challenge-response, calculate a YubiKey component, or choose the component order. The host must implement the exact KeePassXC composition protocol.
+
+## Resource policy and saving
+
+Configure a policy on the instance before opening an existing database:
+
+```csharp
+using var database = new KdbxDatabase("copy.kdbx", "synthetic password");
+database.ResourceLimits.MaxArgon2MemoryKib = 256 * 1024;
+database.ResourceLimits.MaxFileBytes = 64 * 1024 * 1024;
+database.Open();
+```
+
+The default KDF limits retain the initial compatibility budget. Increase limits only for a trusted database; raising them can expose the host to excessive resource use. See [SECURITY.md](SECURITY.md) for exact defaults and remaining limitations. Public KDF constructors also accept an explicit policy. Instances are not thread-safe; do not change the model or policy during an operation.
+
+`Save` and `SaveAs` write an encrypted temporary file in the destination directory and replace the existing file only after successful serialization and flushing. The filesystem must support atomic replacement. A new path becomes associated with the instance only after success. This is not a substitute for a backup or multi-process synchronization. KDBX 3.x/4.x format fidelity is still under development.
 
 ## Supported inherited model
 

@@ -20,18 +20,30 @@ internal class KdbxWriter
         _db = db;
     }
 
-    public void WriteTo(Stream stream)
+    public void WriteTo(Stream stream, CancellationToken ct = default)
     {
-        var header = _db.Settings.ToHeader();
+        ct.ThrowIfCancellationRequested();
+        var limits = _db.ResourceLimits.Snapshot();
+        var header = _db.Settings.ToHeader(limits);
+        WriteModelValidation.Validate(_db, limits, ct);
         var psKey = RandomNumberGenerator.GetBytes(64);
-        var ps = new ProtectedStream(_db.Settings.InnerStreamAlgorithm, psKey);
-
-        var kdf = header.CreateKdf();
-        var derived = DerivedKey.Derive(_db.Key, kdf);
-        var encKey = new EncryptionKey(header.MasterSeed, derived);
-
-        if (header.IsVersion4) WriteV4(stream, header, encKey, ps);
-        else WriteV3(stream, header, encKey, ps);
+        try
+        {
+            var ps = new ProtectedStream(_db.Settings.InnerStreamAlgorithm, psKey);
+            var kdf = header.CreateKdf(limits);
+            using var derived = DerivedKey.Derive(_db.Key, kdf);
+            ct.ThrowIfCancellationRequested();
+            using var encKey = new EncryptionKey(header.MasterSeed, derived);
+            if (header.IsVersion4) WriteV4(stream, header, encKey, ps);
+            else WriteV3(stream, header, encKey, ps);
+            ct.ThrowIfCancellationRequested();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(psKey);
+            if (header.ProtectedStreamKey is { } key) CryptographicOperations.ZeroMemory(key);
+            if (header.StreamStartBytes is { } start) CryptographicOperations.ZeroMemory(start);
+        }
     }
 
     // ── KDBX 3.x ─────────────────────────────────────────────────────────────
@@ -46,24 +58,28 @@ internal class KdbxWriter
         header.Write(headerWriter);
         headerWriter.Flush();
 
-        using var xmlMs = new MemoryStream();
+        using var xmlMs = new SensitiveMemoryStream();
         // V3: binary pool is written into <Meta><Binaries> by KdbxXmlWriter
         new KdbxXmlWriter(_db, ps, isV4: false).WriteTo(xmlMs);
-        byte[] xml = xmlMs.ToArray();
-        if (header.IsCompressed) xml = CompressGzip(xml);
-
-        // Build plaintext: StreamStartBytes + HashedBlocks
-        using var plainMem = new MemoryStream();
+        using var plainMem = new SensitiveMemoryStream();
         plainMem.Write(header.StreamStartBytes!);
-        WriteHashedBlocks(plainMem, xml);
-        byte[] plaintext = plainMem.ToArray();
-
-        // Encrypt into a buffer, then copy to output stream
+        byte[] xml = xmlMs.ToArray();
+        try
+        {
+            if (header.IsCompressed)
+            {
+                byte[] original = xml;
+                try { xml = CompressGzip(original); }
+                finally { CryptographicOperations.ZeroMemory(original); }
+            }
+            WriteHashedBlocks(plainMem, xml);
+        }
+        finally { CryptographicOperations.ZeroMemory(xml); }
         var cipher = header.CreateCipher(encKey.GetKey());
         using var cipherMem = new MemoryStream();
         using (var encStream = cipher.CreateEncryptingStream(cipherMem))
         {
-            encStream.Write(plaintext);
+            encStream.Write(plainMem.GetBuffer(), 0, checked((int)plainMem.Length));
         }
         stream.Write(cipherMem.ToArray());
     }
@@ -83,34 +99,32 @@ internal class KdbxWriter
         stream.Write(headerBytes);
         stream.Write(SHA256.HashData(headerBytes));
 
-        byte[] headerHmacKey = BlockKey(ulong.MaxValue, encKey.GetHmacKey());
-        using (var h = new HMACSHA256(headerHmacKey))
-        {
-            stream.Write(h.ComputeHash(headerBytes));
-        }
+        stream.Write(BlockAuthentication.Header(headerBytes, encKey.GetHmacKey()));
 
         // Build payload: [InnerHeader][XML], then optionally compress
         // The XML writer pre-scans all entries to build the binary pool first,
         // so we can write the inner header (which includes binaries) before the XML.
         var xmlWriter = new KdbxXmlWriter(_db, ps, isV4: true);
 
-        using var payloadMs = new MemoryStream();
+        using var payloadMs = new SensitiveMemoryStream();
         WriteInnerHeader(payloadMs, ps.Algorithm, ps.Key, xmlWriter.BinaryPool);
         xmlWriter.WriteTo(payloadMs);
         byte[] payload = payloadMs.ToArray();
-
-        if (header.IsCompressed) payload = CompressGzip(payload);
-
-        // Encrypt
-        var cipher = header.CreateCipher(encKey.GetKey());
-        using var cipherMs = new MemoryStream();
-        using (var encStream = cipher.CreateEncryptingStream(cipherMs))
+        try
         {
-            encStream.Write(payload);
+            if (header.IsCompressed)
+            {
+                byte[] original = payload;
+                try { payload = CompressGzip(original); }
+                finally { CryptographicOperations.ZeroMemory(original); }
+            }
+            var cipher = header.CreateCipher(encKey.GetKey());
+            using var cipherMs = new MemoryStream();
+            using (var encStream = cipher.CreateEncryptingStream(cipherMs))
+                encStream.Write(payload, 0, payload.Length);
+            WriteHmacBlocks(stream, cipherMs.ToArray(), encKey.GetHmacKey());
         }
-
-        // Write as HMAC-authenticated blocks
-        WriteHmacBlocks(stream, cipherMs.ToArray(), encKey.GetHmacKey());
+        finally { CryptographicOperations.ZeroMemory(payload); }
     }
 
     // ── HashedBlockStream (KDBX 3.x) ─────────────────────────────────────────
@@ -126,7 +140,7 @@ internal class KdbxWriter
         while (offset < data.Length)
         {
             int size = Math.Min(BlockSize, data.Length - offset);
-            byte[] block = data[offset..(offset + size)];
+            var block = data.AsSpan(offset, size);
 
             writer.Write((uint)blockIndex);
             writer.Write(SHA256.HashData(block));
@@ -157,9 +171,8 @@ internal class KdbxWriter
         while (offset < data.Length)
         {
             int size = Math.Min(BlockSize, data.Length - offset);
-            byte[] block = data[offset..(offset + size)];
-            byte[] blockKey = BlockKey(blockIndex, hmacKey64);
-            byte[] hmac = BlockHmac(blockIndex, size, block, blockKey);
+            var block = data.AsSpan(offset, size);
+            byte[] hmac = BlockAuthentication.Compute(blockIndex, block, hmacKey64);
 
             writer.Write(hmac);
             writer.Write(size);
@@ -170,8 +183,7 @@ internal class KdbxWriter
         }
 
         // Terminator block (HMAC-verified empty block)
-        byte[] termKey = BlockKey(blockIndex, hmacKey64);
-        byte[] termHmac = BlockHmac(blockIndex, 0, [], termKey);
+        byte[] termHmac = BlockAuthentication.Compute(blockIndex, ReadOnlySpan<byte>.Empty, hmacKey64);
         writer.Write(termHmac);
         writer.Write(0); // size = 0
         writer.Flush();
@@ -204,12 +216,10 @@ internal class KdbxWriter
         // Format: [flags (1)][data]  —  flags bit0 = isProtected
         foreach (var (isProtected, data) in binaries)
         {
-            var payload = new byte[1 + data.Length];
-            payload[0] = isProtected ? (byte)0x01 : (byte)0x00;
-            data.CopyTo(payload, 1);
             writer.Write((byte)0x03);
-            writer.Write((uint)payload.Length);
-            writer.Write(payload);
+            writer.Write(checked((uint)data.Length + 1));
+            writer.Write(isProtected ? (byte)0x01 : (byte)0x00);
+            writer.Write(data);
         }
 
         // 0x00: EndOfHeader
@@ -218,33 +228,11 @@ internal class KdbxWriter
         writer.Flush();
     }
 
-    // ── HMAC helpers (mirror of KdbxReader) ──────────────────────────────────
-
-    // blockKey = SHA512(blockIndex_LE64 ∥ hmacKey64)
-    private static byte[] BlockKey(ulong blockIndex, byte[] hmacKey64)
-    {
-        var buf = new byte[8 + hmacKey64.Length];
-        BinaryPrimitives.WriteUInt64LittleEndian(buf, blockIndex);
-        hmacKey64.CopyTo(buf, 8);
-        return SHA512.HashData(buf);
-    }
-
-    // blockHmac = HMAC-SHA256(blockIndex_LE64 ∥ blockSize_LE32 ∥ data, blockKey)
-    private static byte[] BlockHmac(ulong blockIndex, int blockSize, byte[] data, byte[] blockKey)
-    {
-        var msg = new byte[8 + 4 + data.Length];
-        BinaryPrimitives.WriteUInt64LittleEndian(msg, blockIndex);
-        BinaryPrimitives.WriteInt32LittleEndian(msg.AsSpan(8), blockSize);
-        data.CopyTo(msg, 12);
-        using var hmac = new HMACSHA256(blockKey);
-        return hmac.ComputeHash(msg);
-    }
-
     // ── Utilities ─────────────────────────────────────────────────────────────
 
     private static byte[] CompressGzip(byte[] data)
     {
-        using var output = new MemoryStream();
+        using var output = new SensitiveMemoryStream();
         using (var gzip = new GZipStream(output, CompressionMode.Compress, leaveOpen: true))
         {
             gzip.Write(data);

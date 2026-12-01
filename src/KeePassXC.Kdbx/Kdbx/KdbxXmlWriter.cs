@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Security.Cryptography;
 using System.Xml.Linq;
 
 namespace KeePassXC.Kdbx;
@@ -145,8 +146,12 @@ internal class KdbxXmlWriter
             if (entryStr.Protected)
             {
                 byte[] plain = Encoding.UTF8.GetBytes(entryStr.Value);
-                byte[] cipher = _ps.Process(plain);
-                valEl = new XElement("Value", Convert.ToBase64String(cipher));
+                try
+                {
+                    byte[] cipher = _ps.Process(plain);
+                    valEl = new XElement("Value", Convert.ToBase64String(cipher));
+                }
+                finally { CryptographicOperations.ZeroMemory(plain); }
                 valEl.SetAttributeValue("Protected", "True");
             }
             else
@@ -163,8 +168,8 @@ internal class KdbxXmlWriter
         // Binaries — write pool index as <Value Ref="N"/>
         foreach (var bin in entry.Binaries)
         {
-            int idx = GetBinaryIndex(bin.Data);
-            if (idx < 0) continue; // should never happen if pool was built correctly
+            int idx = GetBinaryIndex(bin.Data, bin.IsProtected);
+            if (idx < 0) throw new InvalidOperationException("Attachment is missing from the binary pool.");
             el.Add(new XElement("Binary",
                 new XElement("Key", bin.Name),
                 new XElement("Value", new XAttribute("Ref", idx))
@@ -221,7 +226,7 @@ internal class KdbxXmlWriter
     // ── Binary pool ───────────────────────────────────────────────────────────
 
     // Pre-scan all entries (including history) to collect unique binary data.
-    // Deduplication is by value (SequenceEqual); order = first occurrence.
+    // Deduplication is by value and protection flag; order = first occurrence.
     private List<(bool IsProtected, byte[] Data)> BuildBinaryPool()
     {
         var pool = new List<(bool IsProtected, byte[] Data)>();
@@ -235,8 +240,6 @@ internal class KdbxXmlWriter
         foreach (var entry in group.Entries)
         {
             CollectEntryBinaries(entry, pool);
-            foreach (var hist in entry.History)
-                CollectEntryBinaries(hist, pool);
         }
         foreach (var sub in group.Groups)
             CollectGroupBinaries(sub, pool);
@@ -245,14 +248,15 @@ internal class KdbxXmlWriter
     private static void CollectEntryBinaries(Entry entry, List<(bool IsProtected, byte[] Data)> pool)
     {
         foreach (var bin in entry.Binaries)
-            if (!pool.Any(p => p.Data.SequenceEqual(bin.Data)))
+            if (!pool.Any(p => p.IsProtected == bin.IsProtected && p.Data.SequenceEqual(bin.Data)))
                 pool.Add((bin.IsProtected, bin.Data));
+        foreach (var hist in entry.History) CollectEntryBinaries(hist, pool);
     }
 
-    private int GetBinaryIndex(byte[] data)
+    private int GetBinaryIndex(byte[] data, bool isProtected)
     {
         for (int i = 0; i < _binaryPool.Count; i++)
-            if (_binaryPool[i].Data.SequenceEqual(data)) return i;
+            if (_binaryPool[i].IsProtected == isProtected && _binaryPool[i].Data.SequenceEqual(data)) return i;
         return -1;
     }
 

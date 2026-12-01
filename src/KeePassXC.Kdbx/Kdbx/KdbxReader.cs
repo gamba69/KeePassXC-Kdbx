@@ -12,27 +12,55 @@ internal class KdbxReader
 {
 
     private readonly KdbxDatabase _db;
+    private readonly KdbxResourceLimits _limits;
+    private readonly CancellationToken _ct;
 
-    public KdbxReader(KdbxDatabase db)
+    public KdbxReader(KdbxDatabase db, CancellationToken ct = default)
     {
         _db = db;
+        _limits = db.ResourceLimits.Snapshot();
+        _ct = ct;
     }
 
     public void ReadFrom(Stream stream)
     {
-        // RecordingStream captures header bytes needed for KDBX 4.x verification
-        var recording = new RecordingStream(stream);
+        _ct.ThrowIfCancellationRequested();
+        // All supported public file opens are seekable. Reject oversized files before any KDF.
+        if (!stream.CanSeek) throw new NotSupportedException("KDBX input must be seekable.");
+        if (stream.Length - stream.Position > _limits.MaxFileBytes)
+            throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX file exceeds its size limit.");
+        using var recording = new RecordingStream(stream);
         var header = KdbxHeader.Read(new BinaryReader(recording));
         byte[] headerBytes = recording.GetRecordedBytes();
-
-        _db.Version = header.Version;
-
-        var kdf = header.CreateKdf();
-        var derived = DerivedKey.Derive(_db.Key, kdf);
-        var encKey = new EncryptionKey(header.MasterSeed, derived);
-
-        if (header.IsVersion4) ReadV4(header, encKey, headerBytes, stream);
-        else ReadV3(header, encKey, stream);
+        try
+        {
+            if (header.IsVersion4)
+            {
+                using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
+                byte[] sha = BoundedInput.ReadExactly(reader, 32, 32);
+                if (!CryptographicOperations.FixedTimeEquals(sha, SHA256.HashData(headerBytes)))
+                    throw KdbxFailure.Mark(KdbxErrorCode.Integrity, "Header SHA256 verification failed.");
+            }
+            IKdf kdf;
+            try { kdf = header.CreateKdf(_limits); }
+            catch (Exception ex) when (ex is ArgumentException or OverflowException or InvalidCastException or KeyNotFoundException or InvalidOperationException)
+            {
+                throw new InvalidDataException("Invalid or excessive KDBX key derivation parameters.", ex);
+            }
+            using var derived = DerivedKey.Derive(_db.Key, kdf);
+            _ct.ThrowIfCancellationRequested();
+            using var encKey = new EncryptionKey(header.MasterSeed, derived);
+            if (header.IsVersion4) ReadV4(header, encKey, headerBytes, stream);
+            else ReadV3(header, encKey, stream);
+            _db.Version = header.Version;
+            if (header.HasUnsupportedContent) _db.MarkUnsupportedContent();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(headerBytes);
+            if (header.ProtectedStreamKey is { } key) CryptographicOperations.ZeroMemory(key);
+            if (header.StreamStartBytes is { } start) CryptographicOperations.ZeroMemory(start);
+        }
     }
 
     // ── KDBX 3.x ────────────────────────────────────────────────────────────────
@@ -44,20 +72,29 @@ internal class KdbxReader
         using var decrypted = cipher.CreateDecryptingStream(stream);
         var reader = new BinaryReader(decrypted);
 
-        // First 32 bytes of the decrypted stream must match StreamStartBytes from header
-        byte[] startBytes = reader.ReadBytes(32);
-        if (!startBytes.SequenceEqual(header.StreamStartBytes!))
-            throw new InvalidDataException("StreamStartBytes verification failed.");
+        byte[] startBytes = BoundedInput.ReadExactly(reader, 32, 32);
+        try
+        {
+            if (!CryptographicOperations.FixedTimeEquals(startBytes, header.StreamStartBytes!))
+                throw KdbxFailure.Mark(KdbxErrorCode.Authentication, "StreamStartBytes verification failed.");
+        }
+        finally { CryptographicOperations.ZeroMemory(startBytes); }
 
-        byte[] plaintext = ReadHashedBlocks(reader);
-        if (header.IsCompressed) plaintext = Decompress(plaintext);
-
+        using var blocks = ReadHashedBlocks(reader);
+        // Force the cipher to finish and validate padding, and reject appended plaintext.
+        if (decrypted.ReadByte() != -1) throw new InvalidDataException("Trailing KDBX 3 payload.");
+        using var plain = new SensitiveMemoryStream();
+        if (header.IsCompressed)
+        {
+            using var gzip = new GZipStream(blocks, CompressionMode.Decompress, leaveOpen: true);
+            BoundedInput.Copy(gzip, plain, _limits.MaxPayloadBytes, _ct);
+        }
+        else BoundedInput.Copy(blocks, plain, _limits.MaxPayloadBytes, _ct);
+        plain.Position = 0;
+        var settings = KdbxSettings.FromHeader(header, header.InnerRandomStreamId, _limits);
         var ps = new ProtectedStream(header.InnerRandomStreamId, header.ProtectedStreamKey!);
-        _db.Settings = KdbxSettings.FromHeader(header, header.InnerRandomStreamId);
-
-        // V3: binary pool is parsed from <Meta><Binaries> inside the XML layer
-        using var xmlStream = new MemoryStream(plaintext);
-        new KdbxXmlReader(_db, ps, isV4: false).ReadFrom(xmlStream);
+        new KdbxXmlReader(_db, ps, isV4: false, limits: _limits, ct: _ct).ReadFrom(plain);
+        _db.Settings = settings;
     }
 
     // ── KDBX 4.x ────────────────────────────────────────────────────────────────
@@ -65,132 +102,102 @@ internal class KdbxReader
 
     private void ReadV4(KdbxHeader header, EncryptionKey encKey, byte[] headerBytes, Stream stream)
     {
-        var fileReader = new BinaryReader(stream);
+        using var fileReader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
+        byte[] headerHmac = BoundedInput.ReadExactly(fileReader, 32, 32);
+        if (!CryptographicOperations.FixedTimeEquals(headerHmac, BlockAuthentication.Header(headerBytes, encKey.GetHmacKey())))
+            throw KdbxFailure.Mark(KdbxErrorCode.Authentication, "Header HMAC verification failed.");
 
-        // Verify SHA256 of the outer header
-        byte[] sha = fileReader.ReadBytes(32);
-        if (!sha.SequenceEqual(SHA256.HashData(headerBytes)))
-            throw new InvalidDataException("Header SHA256 verification failed.");
-
-        // Verify HMAC-SHA256 of the outer header (block key uses index = UInt64.MaxValue)
-        byte[] headerHmac = fileReader.ReadBytes(32);
-        byte[] headerHmacKey = BlockKey(ulong.MaxValue, encKey.GetHmacKey());
-        using (var h = new HMACSHA256(headerHmacKey))
-        {
-            if (!CryptographicOperations.FixedTimeEquals(headerHmac, h.ComputeHash(headerBytes)))
-                throw new InvalidDataException("Header HMAC verification failed.");
-        }
-
-        // Read and verify the HmacBlockStream → ciphertext
-        byte[] ciphertext = ReadHmacBlocks(fileReader, encKey.GetHmacKey());
-
+        using var ciphertext = ReadHmacBlocks(fileReader, encKey.GetHmacKey());
+        if (stream.ReadByte() != -1) throw new InvalidDataException("Trailing KDBX 4 data.");
         var cipher = header.CreateCipher(encKey.GetKey());
-        using var decryptedStream = cipher.CreateDecryptingStream(new MemoryStream(ciphertext));
-
-        // Copy decrypted (and optionally decompressed) bytes into a seekable MemoryStream
-        using var plainStream = new MemoryStream();
+        using var decryptedStream = cipher.CreateDecryptingStream(ciphertext);
+        using var plainStream = new SensitiveMemoryStream();
         if (header.IsCompressed)
         {
-            using var gzip = new GZipStream(decryptedStream, CompressionMode.Decompress);
-            gzip.CopyTo(plainStream);
+            using var gzip = new GZipStream(decryptedStream, CompressionMode.Decompress, leaveOpen: true);
+            BoundedInput.Copy(gzip, plainStream, _limits.MaxPayloadBytes, _ct);
         }
-        else
-        {
-            decryptedStream.CopyTo(plainStream);
-        }
+        else BoundedInput.Copy(decryptedStream, plainStream, _limits.MaxPayloadBytes, _ct);
+        if (decryptedStream.ReadByte() != -1) throw new InvalidDataException("Trailing decrypted data.");
         plainStream.Position = 0;
 
-        // Inner header: stream algorithm, key, and binary pool
-        var innerReader = new BinaryReader(plainStream);
+        using var innerReader = new BinaryReader(plainStream, System.Text.Encoding.UTF8, leaveOpen: true);
         var (algo, innerKey, binaries) = ReadInnerHeader(innerReader);
-
-        var ps = new ProtectedStream(algo, innerKey);
-        _db.Settings = KdbxSettings.FromHeader(header, algo);
-
-        // plainStream is now positioned at the XML bytes
-        new KdbxXmlReader(_db, ps, isV4: true, binaries).ReadFrom(plainStream);
+        try
+        {
+            var settings = KdbxSettings.FromHeader(header, algo, _limits);
+            var ps = new ProtectedStream(algo, innerKey);
+            new KdbxXmlReader(_db, ps, isV4: true, binaries, _limits, _ct).ReadFrom(plainStream);
+            _db.Settings = settings;
+        }
+        catch
+        {
+            foreach (var binary in binaries) CryptographicOperations.ZeroMemory(binary.Data);
+            throw;
+        }
+        finally { CryptographicOperations.ZeroMemory(innerKey); }
     }
 
     // ── HashedBlockStream (KDBX 3.x) ────────────────────────────────────────────
     // Block: [Index (4 LE)][SHA256 (32)][Size (4 LE)][Data]
     // Terminates when Size == 0.
 
-    private static byte[] ReadHashedBlocks(BinaryReader reader)
+    private SensitiveMemoryStream ReadHashedBlocks(BinaryReader reader)
     {
-        using var result = new MemoryStream();
-        while (true)
+        var result = new SensitiveMemoryStream();
+        try
         {
-            reader.ReadUInt32();           // block index (sequential, not verified here)
-            byte[] hash = reader.ReadBytes(32);
-            int size = (int)reader.ReadUInt32();
-            byte[] data = reader.ReadBytes(size);
-
-            if (size == 0) break;
-
-            if (!SHA256.HashData(data).SequenceEqual(hash))
-                throw new InvalidDataException("Block hash verification failed.");
-
-            result.Write(data);
+            for (uint index = 0; index < _limits.MaxBlocks; index++)
+            {
+                _ct.ThrowIfCancellationRequested();
+                if (reader.ReadUInt32() != index) throw new InvalidDataException("Invalid KDBX 3 block index.");
+                byte[] hash = BoundedInput.ReadExactly(reader, 32, 32);
+                uint encodedSize = reader.ReadUInt32();
+                if (encodedSize > _limits.MaxBlockBytes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block size limit exceeded.");
+                int size = (int)encodedSize;
+                if (size == 0)
+                {
+                    if (!hash.AsSpan().SequenceEqual(new byte[32])) throw new InvalidDataException("Invalid KDBX 3 terminator.");
+                    result.Position = 0;
+                    return result;
+                }
+                if ((long)size + result.Length > _limits.MaxPayloadBytes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block budget exceeded.");
+                byte[] data = BoundedInput.ReadExactly(reader, size, _limits.MaxBlockBytes);
+                try
+                {
+                    if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(data), hash))
+                        throw KdbxFailure.Mark(KdbxErrorCode.Integrity, "Block hash verification failed.");
+                    result.Write(data);
+                }
+                finally { CryptographicOperations.ZeroMemory(data); }
+            }
+            throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block count limit exceeded.");
         }
-        return result.ToArray();
+        catch { result.Dispose(); throw; }
     }
 
-    // ── HmacBlockStream (KDBX 4.x) ──────────────────────────────────────────────
-    // Block: [HMAC-SHA256 (32)][Size (4 LE signed)][Data]
-    // Terminates when Size == 0 (last block is still HMAC-verified).
-
-    private static byte[] ReadHmacBlocks(BinaryReader reader, byte[] hmacKey64)
+    // V4: authenticate each block including the empty terminator before using its data.
+    private SensitiveMemoryStream ReadHmacBlocks(BinaryReader reader, byte[] hmacKey64)
     {
-        using var result = new MemoryStream();
-        ulong blockIndex = 0;
-
-        while (true)
+        var result = new SensitiveMemoryStream();
+        try
         {
-            byte[] hmac = reader.ReadBytes(32);
-            int size = reader.ReadInt32();
-            byte[] data = reader.ReadBytes(size);
-
-            byte[] blockKey = BlockKey(blockIndex, hmacKey64);
-            byte[] expectedHmac = BlockHmac(blockIndex, size, data, blockKey);
-            if (!CryptographicOperations.FixedTimeEquals(hmac, expectedHmac))
-                throw new InvalidDataException($"Block {blockIndex} HMAC verification failed.");
-
-            if (size == 0) break;
-            result.Write(data);
-            blockIndex++;
+            for (ulong index = 0; index < (ulong)_limits.MaxBlocks; index++)
+            {
+                _ct.ThrowIfCancellationRequested();
+                byte[] hmac = BoundedInput.ReadExactly(reader, 32, 32);
+                int size = reader.ReadInt32();
+                if (size < 0 || (long)size + result.Length > _limits.MaxFileBytes)
+                    throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block budget exceeded.");
+                byte[] data = BoundedInput.ReadExactly(reader, size, _limits.MaxBlockBytes);
+                if (!CryptographicOperations.FixedTimeEquals(hmac, BlockAuthentication.Compute(index, data, hmacKey64)))
+                    throw KdbxFailure.Mark(KdbxErrorCode.Integrity, "Block HMAC verification failed.");
+                if (size == 0) { result.Position = 0; return result; }
+                result.Write(data);
+            }
+            throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block count limit exceeded.");
         }
-        return result.ToArray();
-    }
-
-    // blockKey = SHA512(blockIndex_LE64 ∥ hmacKey64)
-    private static byte[] BlockKey(ulong blockIndex, byte[] hmacKey64)
-    {
-        var buf = new byte[8 + hmacKey64.Length];
-        BinaryPrimitives.WriteUInt64LittleEndian(buf, blockIndex);
-        hmacKey64.CopyTo(buf, 8);
-        return SHA512.HashData(buf);
-    }
-
-    // blockHmac = HMAC-SHA256(blockIndex_LE64 ∥ blockSize_LE32 ∥ data, blockKey)
-    private static byte[] BlockHmac(ulong blockIndex, int blockSize, byte[] data, byte[] blockKey)
-    {
-        var msg = new byte[8 + 4 + data.Length];
-        BinaryPrimitives.WriteUInt64LittleEndian(msg, blockIndex);
-        BinaryPrimitives.WriteInt32LittleEndian(msg.AsSpan(8), blockSize);
-        data.CopyTo(msg, 12);
-        using var hmac = new HMACSHA256(blockKey);
-        return hmac.ComputeHash(msg);
-    }
-
-    // ── Decompression ────────────────────────────────────────────────────────────
-
-    private static byte[] Decompress(byte[] data)
-    {
-        using var input = new MemoryStream(data);
-        using var gzip = new GZipStream(input, CompressionMode.Decompress);
-        using var output = new MemoryStream();
-        gzip.CopyTo(output);
-        return output.ToArray();
+        catch { result.Dispose(); throw; }
     }
 
     // ── Inner header (KDBX 4.x, inside the decrypted payload) ───────────────────
@@ -200,31 +207,54 @@ internal class KdbxReader
     // 0x02 = InnerRandomStreamKey
     // 0x03 = Binary  →  [flags (1)][data]  (flags bit0 = isProtected, ignored on read)
 
-    private static (ProtectedStreamAlgorithm algo, byte[] key, List<(bool IsProtected, byte[] Data)> binaries) ReadInnerHeader(BinaryReader reader)
+    private (ProtectedStreamAlgorithm algo, byte[] key, List<(bool IsProtected, byte[] Data)> binaries) ReadInnerHeader(BinaryReader reader)
     {
-        var algo = ProtectedStreamAlgorithm.ChaCha20;
+        ProtectedStreamAlgorithm? algo = null;
         byte[]? key = null;
         var binaries = new List<(bool IsProtected, byte[] Data)>();
-
-        while (true)
+        long total = 0;
+        try
         {
-            byte id = reader.ReadByte();
-            int len = (int)reader.ReadUInt32();
-            byte[] data = reader.ReadBytes(len);
-
-            if (id == 0x00) break;
-            switch (id)
+            for (int fields = 0; fields < (long)_limits.MaxBinaries + 16; fields++)
             {
-                case 0x01: algo = (ProtectedStreamAlgorithm)BinaryPrimitives.ReadUInt32LittleEndian(data); break;
-                case 0x02: key = data; break;
-                case 0x03:
-                    // byte 0 = flags (bit0 = isProtected); remaining bytes = raw data
-                    binaries.Add((IsProtected: (data[0] & 0x01) != 0, Data: data[1..]));
-                    break;
+                _ct.ThrowIfCancellationRequested();
+                byte id = reader.ReadByte();
+                uint encodedLength = reader.ReadUInt32();
+                if (encodedLength > int.MaxValue) throw new InvalidDataException("Invalid inner header length.");
+                int len = (int)encodedLength;
+                if (id == 0)
+                {
+                    if (len != 0 || algo is null || key is null) throw new InvalidDataException("Invalid inner header terminator or missing fields.");
+                    return (algo.Value, key, binaries);
+                }
+                if (id == 1)
+                {
+                    if (len != 4 || algo is not null) throw new InvalidDataException("Invalid inner stream algorithm field.");
+                    algo = (ProtectedStreamAlgorithm)reader.ReadUInt32();
+                }
+                else if (id == 2)
+                {
+                    if (len is < 1 or > 1024 || key is not null) throw new InvalidDataException("Invalid inner stream key field.");
+                    key = BoundedInput.ReadExactly(reader, len, 1024);
+                }
+                else if (id == 3)
+                {
+                    if (len < 1 || binaries.Count >= _limits.MaxBinaries || (total += len - 1L) > _limits.MaxBinaryBytes)
+                        throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX binary pool limit exceeded.");
+                    byte flags = reader.ReadByte();
+                    if ((flags & ~1) != 0) throw new NotSupportedException("Unsupported binary protection flags.");
+                    binaries.Add(((flags & 1) != 0, BoundedInput.ReadExactly(reader, len - 1, _limits.MaxBinaryBytes)));
+                }
+                else throw new NotSupportedException("Unsupported KDBX inner header field.");
             }
+            throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX inner header field count limit exceeded.");
         }
-
-        return (algo, key ?? [], binaries);
+        catch
+        {
+            if (key is not null) CryptographicOperations.ZeroMemory(key);
+            foreach (var binary in binaries) CryptographicOperations.ZeroMemory(binary.Data);
+            throw;
+        }
     }
 
     // ── RecordingStream ──────────────────────────────────────────────────────────
@@ -235,7 +265,7 @@ internal class KdbxReader
     {
 
         private readonly Stream _inner;
-        private readonly MemoryStream _buffer = new();
+        private readonly SensitiveMemoryStream _buffer = new();
 
         public RecordingStream(Stream inner) => _inner = inner;
 

@@ -16,10 +16,30 @@ namespace KeePassXC.Kdbx;
 /// A composite key can contain password and key-file components. Components are combined in the
 /// order in which they are added.
 /// </remarks>
-public class CompositeKey
+public class CompositeKey : IDisposable
 {
 
     private readonly List<byte[]> _components = [];
+    private readonly object _gate = new();
+    private bool _disposed;
+
+    private void EnsureActive() => ObjectDisposedException.ThrowIf(_disposed, this);
+
+    // Snapshot ownership: the database never consumes the caller's key.
+    internal CompositeKey Copy()
+    {
+        lock (_gate)
+        {
+            EnsureActive();
+            var copy = new CompositeKey();
+            try
+            {
+                foreach (var component in _components) copy._components.Add(component.ToArray());
+                return copy;
+            }
+            catch { copy.Dispose(); throw; }
+        }
+    }
 
     /// <summary>
     /// Initializes an empty composite key.
@@ -44,7 +64,8 @@ public class CompositeKey
     public CompositeKey(string password, string keyFile)
     {
         AddPassword(password);
-        AddKeyFile(keyFile);
+        try { AddKeyFile(keyFile); }
+        catch { Zeroize(); throw; }
     }
 
     /// <summary>
@@ -54,11 +75,15 @@ public class CompositeKey
     /// <returns>This instance, for fluent composition.</returns>
     public CompositeKey AddPassword(string password)
     {
-        ArgumentNullException.ThrowIfNull(password);
-        byte[] bytes = Encoding.UTF8.GetBytes(password);
-        try { _components.Add(SHA256.HashData(bytes)); }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
-        return this;
+        lock (_gate)
+        {
+            EnsureActive();
+            ArgumentNullException.ThrowIfNull(password);
+            byte[] bytes = Encoding.UTF8.GetBytes(password);
+            try { _components.Add(SHA256.HashData(bytes)); }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+            return this;
+        }
     }
 
     /// <summary>
@@ -67,11 +92,20 @@ public class CompositeKey
     /// <param name="path">The path to the key file.</param>
     /// <returns>This instance, for fluent composition.</returns>
     /// <exception cref="IOException">The key file cannot be read.</exception>
-    /// <exception cref="InvalidDataException">The file is a malformed KeePass XML key file.</exception>
+    /// <exception cref="KdbxException">The key file is malformed or exceeds processing limits.</exception>
     public CompositeKey AddKeyFile(string path)
     {
-        _components.Add(ReadKeyFile(path));
-        return this;
+        lock (_gate)
+        {
+            EnsureActive();
+            try { _components.Add(ReadKeyFile(path)); }
+            catch (InvalidDataException error)
+            {
+                KdbxFailure.TryClassify(error, out var code);
+                throw new KdbxException(code == KdbxErrorCode.ResourceLimit ? code : KdbxErrorCode.Credential);
+            }
+            return this;
+        }
     }
 
     /// <summary>Adds a pre-derived 32-byte composite-key component, copying the input.</summary>
@@ -79,51 +113,79 @@ public class CompositeKey
     /// <returns>This instance, for fluent composition.</returns>
     public CompositeKey AddComponent(byte[] component)
     {
-        ArgumentNullException.ThrowIfNull(component);
-        if (component.Length != 32) throw new ArgumentException("A composite-key component must be 32 bytes.", nameof(component));
-        _components.Add(component.ToArray());
-        return this;
+        lock (_gate)
+        {
+            EnsureActive();
+            ArgumentNullException.ThrowIfNull(component);
+            if (component.Length != 32) throw new ArgumentException("A composite-key component must be 32 bytes.", nameof(component));
+            _components.Add(component.ToArray());
+            return this;
+        }
     }
 
     internal void Zeroize()
     {
-        foreach (var c in _components)
-            CryptographicOperations.ZeroMemory(c);
-        _components.Clear();
+        lock (_gate)
+        {
+            foreach (var c in _components) CryptographicOperations.ZeroMemory(c);
+            _components.Clear();
+        }
+    }
+
+    /// <summary>Clears owned key components and prevents further use. Database snapshots are independent.</summary>
+    public void Dispose()
+    {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Releases owned key components. Derived types must call the base implementation.</summary>
+    /// <param name="disposing">True for explicit disposal.</param>
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing) return;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            Zeroize();
+            _disposed = true;
+        }
     }
 
     internal byte[] GetRawKey()
     {
-        if (_components.Count == 0)
-            throw new InvalidOperationException("CompositeKey has no components.");
-
-        var buffer = new byte[_components.Count * 32];
-        int offset = 0;
-        foreach (var c in _components)
+        lock (_gate)
         {
-            c.CopyTo(buffer, offset);
-            offset += 32;
+            EnsureActive();
+            if (_components.Count == 0)
+                throw KdbxFailure.MissingCredential();
+            var buffer = new byte[checked(_components.Count * 32)];
+            int offset = 0;
+            foreach (var c in _components)
+            {
+                c.CopyTo(buffer, offset);
+                offset += 32;
+            }
+            try { return SHA256.HashData(buffer); }
+            finally { CryptographicOperations.ZeroMemory(buffer); }
         }
-        try { return SHA256.HashData(buffer); }
-        finally { CryptographicOperations.ZeroMemory(buffer); }
     }
 
     private static byte[] ReadKeyFile(string path)
     {
-        var data = File.ReadAllBytes(path);
-
-        if (TryParseXmlKeyFile(data, out var xmlKey))
-            return xmlKey!;
-
-        // 64 ASCII hex chars → 32 bytes
-        if (data.Length == 64 && TryParseHex(data, out var hexKey))
-            return hexKey!;
-
-        // Raw 32-byte binary key
-        if (data.Length == 32)
-            return data;
-
-        return SHA256.HashData(data);
+        // Key files can be arbitrary binary data; keep the input bounded before allocating.
+        using var stream = File.OpenRead(path);
+        using var buffer = new SensitiveMemoryStream();
+        BoundedInput.Copy(stream, buffer, 16 * 1024 * 1024);
+        byte[] data = buffer.ToArray();
+        try
+        {
+            if (TryParseXmlKeyFile(data, out var xmlKey)) return xmlKey!;
+            if (data.Length == 64 && TryParseHex(data, out var hexKey)) return hexKey!;
+            if (data.Length == 32) return data.ToArray();
+            return SHA256.HashData(data);
+        }
+        finally { CryptographicOperations.ZeroMemory(data); }
     }
 
     private static bool TryParseXmlKeyFile(byte[] data, out byte[]? key)
@@ -133,7 +195,14 @@ public class CompositeKey
         XDocument doc;
         try
         {
-            doc = XDocument.Parse(Encoding.UTF8.GetString(data).TrimStart('\uFEFF'));
+            using var stream = new MemoryStream(data);
+            using var reader = XmlReader.Create(stream, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = 16 * 1024 * 1024
+            });
+            doc = XDocument.Load(reader);
         }
         catch (XmlException)
         {
@@ -158,11 +227,12 @@ public class CompositeKey
             throw new InvalidDataException("The KeePass XML key file contains invalid key data.", ex);
         }
 
-        if (key.Length != 32)
-            throw new InvalidDataException("A KeePass XML key file must contain a 32-byte key.");
-
-        if (version?.StartsWith("2.", StringComparison.Ordinal) == true)
-            ValidateXmlV2Hash(dataElement, key);
+        try
+        {
+            if (key.Length != 32) throw new InvalidDataException("A KeePass XML key file must contain a 32-byte key.");
+            if (version?.StartsWith("2.", StringComparison.Ordinal) == true) ValidateXmlV2Hash(dataElement, key);
+        }
+        catch { CryptographicOperations.ZeroMemory(key); key = null; throw; }
 
         return true;
     }
@@ -183,9 +253,12 @@ public class CompositeKey
         try
         {
             key = Convert.FromHexString(Encoding.ASCII.GetString(data).Trim());
-            return key.Length == 32;
+            if (key.Length == 32) return true;
+            CryptographicOperations.ZeroMemory(key);
+            key = null;
+            return false;
         }
-        catch
+        catch (FormatException)
         {
             return false;
         }

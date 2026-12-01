@@ -32,6 +32,7 @@ internal class KdbxHeader : IHeader
     public Signature Signature { get; private set; } = new();
     public KdbxVersion Version { get; private set; } = new();
     public bool IsVersion4 => Version.Major == 4;
+    internal bool HasUnsupportedContent { get; private set; }
 
     public Guid CipherId { get; private set; }
     public bool IsCompressed { get; private set; }
@@ -71,8 +72,9 @@ internal class KdbxHeader : IHeader
         return h;
     }
 
-    internal static KdbxHeader CreateNewV4(CipherAlgorithm cipher, IKdf? kdf, bool compress)
+    internal static KdbxHeader CreateNewV4(CipherAlgorithm cipher, IKdf? kdf, bool compress, KdbxResourceLimits? limits = null)
     {
+        limits ??= new KdbxResourceLimits();
         var h = new KdbxHeader();
         h.Signature = ValidSignature;
         h.Version = new(4, 1);
@@ -82,8 +84,8 @@ internal class KdbxHeader : IHeader
         h.EncryptionIV = RandomBytes(ProtectedStream.GetIvSize(cipher));
         h.KdfParameters = kdf switch
         {
-            AesKdf aesKdf => aesKdf.Parameters(),
-            Argon2Kdf argon2Kdf => argon2Kdf.Parameters(),
+            AesKdf aesKdf => new AesKdf(RandomBytes(32), aesKdf.Rounds, limits).Parameters(),
+            Argon2Kdf argon2Kdf => new Argon2Kdf(RandomBytes(32), argon2Kdf.Parallelism, argon2Kdf.MemoryKib, argon2Kdf.Iterations, argon2Kdf.Type, limits).Parameters(),
             null => new VariantMap(new Dictionary<string, object>
             {
                 ["$UUID"] = GuidRfc4122.ToBytes(Argon2Kdf.Argon2idUuid),
@@ -133,14 +135,32 @@ internal class KdbxHeader : IHeader
             uint length = v4 ? reader.ReadUInt32() : reader.ReadUInt16();
             total += (v4 ? 5L : 3L) + length;
             if (length > 4 * 1024 * 1024 || total > 16 * 1024 * 1024)
-                throw new InvalidDataException("KDBX outer header exceeds the supported size limit.");
+                throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX outer header exceeds the supported size limit.");
             if (!fields.Add(fieldId)) throw new InvalidDataException("Duplicate KDBX header field.");
             byte[] data = reader.ReadBytes((int)length);
             if (data.Length != length) throw new EndOfStreamException("Truncated KDBX header field.");
 
+            int expected = fieldId switch
+            {
+                FieldId.CipherId => 16,
+                FieldId.CompressionFlags or FieldId.InnerRandomStreamId => 4,
+                FieldId.MasterSeed or FieldId.TransformSeed or FieldId.StreamStartBytes => 32,
+                FieldId.TransformRounds => 8,
+                _ => -1
+            };
+            if (expected >= 0 && data.Length != expected)
+                throw new InvalidDataException("Invalid KDBX header field size.");
+            if (fieldId == FieldId.CompressionFlags && BinaryPrimitives.ReadUInt32LittleEndian(data) > 1)
+                throw new NotSupportedException("Unsupported compression algorithm.");
             switch (fieldId)
             {
-                case FieldId.EndOfHeader: return h;
+                case FieldId.EndOfHeader:
+                    if (!data.AsSpan().SequenceEqual(new byte[] { 13, 10, 13, 10 }))
+                        throw new InvalidDataException("Invalid outer header terminator.");
+                    h.Validate(fields);
+                    if (h.Version.Minor > 1 || (v4 && fields.Any(f => f is FieldId.TransformSeed or FieldId.TransformRounds or FieldId.ProtectedStreamKey or FieldId.StreamStartBytes or FieldId.InnerRandomStreamId)) ||
+                        (!v4 && fields.Contains(FieldId.KdfParameters))) h.HasUnsupportedContent = true;
+                    return h;
                 case FieldId.CipherId: h.CipherId = GuidRfc4122.FromBytes(data); break;
                 case FieldId.CompressionFlags: h.IsCompressed = BinaryPrimitives.ReadUInt32LittleEndian(data) != 0; break;
                 case FieldId.MasterSeed: h.MasterSeed = data; break;
@@ -151,20 +171,33 @@ internal class KdbxHeader : IHeader
                 case FieldId.StreamStartBytes: h.StreamStartBytes = data; break;
                 case FieldId.InnerRandomStreamId: h.InnerRandomStreamId = (ProtectedStreamAlgorithm)BinaryPrimitives.ReadUInt32LittleEndian(data); break;
                 case FieldId.KdfParameters: h.KdfParameters = VariantMap.Read(data); break;
-                    // Comment and PublicCustomData are ignored
+                default: h.HasUnsupportedContent = true; break; // unknown, comment or public custom data
             }
         }
     }
 
+    private void Validate(HashSet<FieldId> fields)
+    {
+        if (!fields.Contains(FieldId.CipherId) || !fields.Contains(FieldId.CompressionFlags) ||
+            MasterSeed.Length != 32 || EncryptionIV.Length != ProtectedStream.GetIvSize(SymmetricCipher.FromUuid(CipherId)))
+            throw new InvalidDataException("Missing or invalid required KDBX header field.");
+        if (IsVersion4 ? KdfParameters is null :
+            TransformSeed is null || !fields.Contains(FieldId.TransformRounds) || StreamStartBytes is null ||
+            ProtectedStreamKey is not { Length: > 0 } || !fields.Contains(FieldId.InnerRandomStreamId))
+            throw new InvalidDataException("Missing required KDBX cryptographic parameter.");
+    }
+
     // ── IHeader ───────────────────────────────────────────────────────────────
 
-    public IKdf CreateKdf()
+    public IKdf CreateKdf(KdbxResourceLimits? limits = null)
     {
+        limits ??= new KdbxResourceLimits();
         if (!IsVersion4)
         {
             if (TransformSeed == null)
                 throw new InvalidOperationException("TransformSeed missing from header.");
-            return new AesKdf(TransformSeed, TransformRounds);
+            if (TransformRounds > limits.MaxAesRounds) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "AES-KDF work limit exceeded.");
+            return new AesKdf(TransformSeed, TransformRounds, limits);
         }
 
         if (KdfParameters == null || !KdfParameters.TryGetValue("$UUID", out var uuidBytes))
@@ -175,24 +208,34 @@ internal class KdbxHeader : IHeader
         if (kdfId == Argon2Kdf.Argon2dUuid || kdfId == Argon2Kdf.Argon2idUuid)
         {
             var salt = (byte[])KdfParameters["S"];
-            var parallelism = checked((int)(uint)KdfParameters["P"]);
+            var lanes = (uint)KdfParameters["P"];
+            var passes = (ulong)KdfParameters["I"];
             var memoryBytes = (ulong)KdfParameters["M"];
             if (memoryBytes % 1024 != 0) throw new InvalidDataException("Invalid Argon2 memory alignment.");
+            if (memoryBytes / 1024 > (ulong)limits.MaxArgon2MemoryKib || passes > (ulong)limits.MaxArgon2Iterations ||
+                lanes > (uint)limits.MaxArgon2Parallelism)
+                throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "Argon2 work limit exceeded.");
             var memoryKib = checked((int)(memoryBytes / 1024));
-            var iterations = checked((int)(ulong)KdfParameters["I"]);
+            var iterations = checked((int)passes);
+            var parallelism = checked((int)lanes);
+            if ((long)memoryKib * iterations > limits.MaxArgon2Work)
+                throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "Argon2 work limit exceeded.");
+            if (KdfParameters.HasOtherKeys("$UUID", "S", "P", "M", "I", "V")) HasUnsupportedContent = true;
             if ((uint)KdfParameters["V"] != 0x13)
                 throw new NotSupportedException("Only Argon2 version 1.3 is supported.");
             if (KdfParameters.TryGetValue("K", out _) || KdfParameters.TryGetValue("A", out _))
                 throw new NotSupportedException("Argon2 secret and associated data are not supported.");
             var type = kdfId == Argon2Kdf.Argon2idUuid ? Argon2Type.Id : Argon2Type.D;
-            return new Argon2Kdf(salt, parallelism, memoryKib, iterations, type);
+            return new Argon2Kdf(salt, parallelism, memoryKib, iterations, type, limits);
         }
 
         if (kdfId == AesKdf.UuidKdbx3 || kdfId == AesKdf.UuidKdbx4)
         {
             var seed = (byte[])KdfParameters["S"];
             var rounds = (ulong)KdfParameters["R"];
-            return new AesKdf(seed, rounds);
+            if (rounds > limits.MaxAesRounds) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "AES-KDF work limit exceeded.");
+            if (KdfParameters.HasOtherKeys("$UUID", "S", "R")) HasUnsupportedContent = true;
+            return new AesKdf(seed, rounds, limits);
         }
 
         throw new NotSupportedException($"Unknown KDF UUID: {kdfId}");
@@ -248,33 +291,6 @@ internal class KdbxHeader : IHeader
     {
         using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
         Write(writer);
-    }
-
-    public string Dump()
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine($"Signature     : {Signature.Sign1:X8} {Signature.Sign2:X8}");
-        sb.AppendLine($"Version       : {Version} ({(IsVersion4 ? "KDBX 4.x" : "KDBX 3.x")})");
-        sb.AppendLine($"CipherId      : {CipherId}");
-        sb.AppendLine($"IsCompressed  : {IsCompressed}");
-        sb.AppendLine($"MasterSeed    : {Hex(MasterSeed)}");
-        sb.AppendLine($"EncryptionIV  : {Hex(EncryptionIV)}");
-        if (!IsVersion4)
-        {
-            sb.AppendLine($"TransformSeed : {Hex(TransformSeed)}");
-            sb.AppendLine($"Rounds        : {TransformRounds}");
-            sb.AppendLine($"StreamStartB  : {Hex(StreamStartBytes)}");
-            sb.AppendLine($"InnerStreamId : {InnerRandomStreamId}");
-            sb.AppendLine($"InnerStreamKey: {Hex(ProtectedStreamKey)}");
-        }
-        else if (KdfParameters != null)
-        {
-            sb.AppendLine("KdfParameters :");
-            sb.Append(KdfParameters.Dump());
-        }
-        return sb.ToString();
-
-        static string Hex(byte[]? b) => b == null ? "(null)" : BitConverter.ToString(b);
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────

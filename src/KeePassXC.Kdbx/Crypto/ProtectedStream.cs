@@ -58,10 +58,13 @@ internal class ProtectedStream
     private static IStreamCipher InitSalsa20(byte[] key)
     {
         var engine = new Salsa20Engine();
-        engine.Init(true, new ParametersWithIV(
-            new KeyParameter(SHA256.HashData(key)),
-            new byte[] { 0xE8, 0x30, 0x09, 0x4B, 0x97, 0x20, 0x5D, 0x2A }
-        ));
+        byte[] hash = SHA256.HashData(key);
+        try
+        {
+            engine.Init(true, new ParametersWithIV(new KeyParameter(hash),
+                new byte[] { 0xE8, 0x30, 0x09, 0x4B, 0x97, 0x20, 0x5D, 0x2A }));
+        }
+        finally { CryptographicOperations.ZeroMemory(hash); }
         return engine;
     }
 
@@ -69,10 +72,15 @@ internal class ProtectedStream
     {
         var hash = SHA512.HashData(key);
         var engine = new ChaCha7539Engine();
-        engine.Init(true, new ParametersWithIV(
-            new KeyParameter(hash[..32]),
-            hash[32..44]  // 12-byte nonce
-        ));
+        byte[] derived = hash[..32];
+        byte[] nonce = hash[32..44];
+        try { engine.Init(true, new ParametersWithIV(new KeyParameter(derived), nonce)); }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(hash);
+            CryptographicOperations.ZeroMemory(derived);
+            CryptographicOperations.ZeroMemory(nonce);
+        }
         return engine;
     }
 }

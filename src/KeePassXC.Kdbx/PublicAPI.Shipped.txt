@@ -8,7 +8,7 @@ KeePassXC.Kdbx.AesKdf.Rounds.get -> ulong
 KeePassXC.Kdbx.AesKdf.Seed.get -> byte[]!
 KeePassXC.Kdbx.AesKdf.Transform(byte[]! rawKey) -> byte[]!
 KeePassXC.Kdbx.Argon2Kdf
-KeePassXC.Kdbx.Argon2Kdf.Argon2Kdf(byte[]! salt, int parallelism, int memoryKib, int iterations, KeePassXC.Kdbx.Argon2Type type = KeePassXC.Kdbx.Argon2Type.Id) -> void
+KeePassXC.Kdbx.Argon2Kdf.Argon2Kdf(byte[]! salt, int parallelism, int memoryKib, int iterations, KeePassXC.Kdbx.Argon2Type type) -> void
 KeePassXC.Kdbx.Argon2Kdf.Iterations.get -> int
 KeePassXC.Kdbx.Argon2Kdf.MemoryKib.get -> int
 KeePassXC.Kdbx.Argon2Kdf.Parallelism.get -> int
