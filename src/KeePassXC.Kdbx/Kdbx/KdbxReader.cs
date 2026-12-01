@@ -47,8 +47,9 @@ internal class KdbxReader
             {
                 throw new InvalidDataException("Invalid or excessive KDBX key derivation parameters.", ex);
             }
-            using var derived = DerivedKey.Derive(_db.Key, kdf);
+            using var derived = DerivedKey.Derive(_db.Key, kdf, _ct, _db.ReportProgress);
             _ct.ThrowIfCancellationRequested();
+            _db.ReportProgress(KdbxOperationStage.ReadPayload, 0);
             using var encKey = new EncryptionKey(header.MasterSeed, derived);
             if (header.IsVersion4) ReadV4(header, encKey, headerBytes, stream);
             else ReadV3(header, encKey, stream);
@@ -80,20 +81,13 @@ internal class KdbxReader
         }
         finally { CryptographicOperations.ZeroMemory(startBytes); }
 
-        using var blocks = ReadHashedBlocks(reader);
-        // Force the cipher to finish and validate padding, and reject appended plaintext.
-        if (decrypted.ReadByte() != -1) throw new InvalidDataException("Trailing KDBX 3 payload.");
-        using var plain = new SensitiveMemoryStream();
-        if (header.IsCompressed)
-        {
-            using var gzip = new GZipStream(blocks, CompressionMode.Decompress, leaveOpen: true);
-            BoundedInput.Copy(gzip, plain, _limits.MaxPayloadBytes, _ct);
-        }
-        else BoundedInput.Copy(blocks, plain, _limits.MaxPayloadBytes, _ct);
-        plain.Position = 0;
+        using var blocks = new BlockReadStream(decrypted, null, _limits, _ct);
+        using var gzip = header.IsCompressed ? new GZipStream(blocks, CompressionMode.Decompress, leaveOpen: true) : null;
+        using var plain = new BudgetReadStream(gzip is null ? blocks : gzip, _limits.MaxPayloadBytes, _ct,
+            bytes => _db.ReportProgress(KdbxOperationStage.ReadPayload, bytes));
         var settings = KdbxSettings.FromHeader(header, header.InnerRandomStreamId, _limits);
         var ps = new ProtectedStream(header.InnerRandomStreamId, header.ProtectedStreamKey!);
-        new KdbxXmlReader(_db, ps, isV4: false, limits: _limits, ct: _ct).ReadFrom(plain);
+        new KdbxXmlReader(_db, ps, isV4: false, limits: _limits, ct: _ct).ReadFrom(plain, blocks.RequireEnd);
         _db.Settings = settings;
     }
 
@@ -107,19 +101,12 @@ internal class KdbxReader
         if (!CryptographicOperations.FixedTimeEquals(headerHmac, BlockAuthentication.Header(headerBytes, encKey.GetHmacKey())))
             throw KdbxFailure.Mark(KdbxErrorCode.Authentication, "Header HMAC verification failed.");
 
-        using var ciphertext = ReadHmacBlocks(fileReader, encKey.GetHmacKey());
-        if (stream.ReadByte() != -1) throw new InvalidDataException("Trailing KDBX 4 data.");
+        using var ciphertext = new BlockReadStream(stream, encKey.GetHmacKey(), _limits, _ct);
         var cipher = header.CreateCipher(encKey.GetKey());
         using var decryptedStream = cipher.CreateDecryptingStream(ciphertext);
-        using var plainStream = new SensitiveMemoryStream();
-        if (header.IsCompressed)
-        {
-            using var gzip = new GZipStream(decryptedStream, CompressionMode.Decompress, leaveOpen: true);
-            BoundedInput.Copy(gzip, plainStream, _limits.MaxPayloadBytes, _ct);
-        }
-        else BoundedInput.Copy(decryptedStream, plainStream, _limits.MaxPayloadBytes, _ct);
-        if (decryptedStream.ReadByte() != -1) throw new InvalidDataException("Trailing decrypted data.");
-        plainStream.Position = 0;
+        using var gzip = header.IsCompressed ? new GZipStream(decryptedStream, CompressionMode.Decompress, leaveOpen: true) : null;
+        using var plainStream = new BudgetReadStream(gzip is null ? decryptedStream : gzip, _limits.MaxPayloadBytes, _ct,
+            bytes => _db.ReportProgress(KdbxOperationStage.ReadPayload, bytes));
 
         using var innerReader = new BinaryReader(plainStream, System.Text.Encoding.UTF8, leaveOpen: true);
         var (algo, innerKey, binaries) = ReadInnerHeader(innerReader);
@@ -127,7 +114,11 @@ internal class KdbxReader
         {
             var settings = KdbxSettings.FromHeader(header, algo, _limits);
             var ps = new ProtectedStream(algo, innerKey);
-            new KdbxXmlReader(_db, ps, isV4: true, binaries, _limits, _ct).ReadFrom(plainStream);
+            new KdbxXmlReader(_db, ps, isV4: true, binaries, _limits, _ct).ReadFrom(plainStream, () =>
+            {
+                if (decryptedStream.ReadByte() != -1) throw new InvalidDataException("Trailing decrypted data.");
+                ciphertext.RequireEnd();
+            });
             _db.Settings = settings;
         }
         catch
@@ -136,68 +127,6 @@ internal class KdbxReader
             throw;
         }
         finally { CryptographicOperations.ZeroMemory(innerKey); }
-    }
-
-    // ── HashedBlockStream (KDBX 3.x) ────────────────────────────────────────────
-    // Block: [Index (4 LE)][SHA256 (32)][Size (4 LE)][Data]
-    // Terminates when Size == 0.
-
-    private SensitiveMemoryStream ReadHashedBlocks(BinaryReader reader)
-    {
-        var result = new SensitiveMemoryStream();
-        try
-        {
-            for (uint index = 0; index < _limits.MaxBlocks; index++)
-            {
-                _ct.ThrowIfCancellationRequested();
-                if (reader.ReadUInt32() != index) throw new InvalidDataException("Invalid KDBX 3 block index.");
-                byte[] hash = BoundedInput.ReadExactly(reader, 32, 32);
-                uint encodedSize = reader.ReadUInt32();
-                if (encodedSize > _limits.MaxBlockBytes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block size limit exceeded.");
-                int size = (int)encodedSize;
-                if (size == 0)
-                {
-                    if (!hash.AsSpan().SequenceEqual(new byte[32])) throw new InvalidDataException("Invalid KDBX 3 terminator.");
-                    result.Position = 0;
-                    return result;
-                }
-                if ((long)size + result.Length > _limits.MaxPayloadBytes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block budget exceeded.");
-                byte[] data = BoundedInput.ReadExactly(reader, size, _limits.MaxBlockBytes);
-                try
-                {
-                    if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(data), hash))
-                        throw KdbxFailure.Mark(KdbxErrorCode.Integrity, "Block hash verification failed.");
-                    result.Write(data);
-                }
-                finally { CryptographicOperations.ZeroMemory(data); }
-            }
-            throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block count limit exceeded.");
-        }
-        catch { result.Dispose(); throw; }
-    }
-
-    // V4: authenticate each block including the empty terminator before using its data.
-    private SensitiveMemoryStream ReadHmacBlocks(BinaryReader reader, byte[] hmacKey64)
-    {
-        var result = new SensitiveMemoryStream();
-        try
-        {
-            for (ulong index = 0; index < (ulong)_limits.MaxBlocks; index++)
-            {
-                _ct.ThrowIfCancellationRequested();
-                byte[] hmac = BoundedInput.ReadExactly(reader, 32, 32);
-                int size = reader.ReadInt32();
-                if (size < 0 || (long)size + result.Length > _limits.MaxFileBytes)
-                    throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block budget exceeded.");
-                byte[] data = BoundedInput.ReadExactly(reader, size, _limits.MaxBlockBytes);
-                if (!CryptographicOperations.FixedTimeEquals(hmac, BlockAuthentication.Compute(index, data, hmacKey64)))
-                    throw KdbxFailure.Mark(KdbxErrorCode.Integrity, "Block HMAC verification failed.");
-                if (size == 0) { result.Position = 0; return result; }
-                result.Write(data);
-            }
-            throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block count limit exceeded.");
-        }
-        catch { result.Dispose(); throw; }
     }
 
     // ── Inner header (KDBX 4.x, inside the decrypted payload) ───────────────────

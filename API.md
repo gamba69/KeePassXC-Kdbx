@@ -32,3 +32,7 @@ Save can replace only the exact tracked file if its encrypted bytes still match 
 | DataLossRisk | Save refused because the model cannot safely represent detected input |
 
 Do not log plaintext data, keys, arbitrary third-party exceptions or decrypted fields. Keep backups and use synthetic/test copies until release validation is complete.
+
+## Progress and cancellation
+
+Set `db.Progress = (stage, bytes) => { /* dispatch to UI */ };` before `OpenAsync`, `SaveAsync` or `SaveAsAsync`. Synchronous operations report stages too. Counts are monotonic within each byte-counted stage, not a percentage; intermediate notifications are throttled to 64 KiB and the last notification need not equal the final size. Non-byte stages report zero. Callbacks run on the I/O thread and must not modify the model, dispose the database or invoke library operations. A callback failure aborts before commit. Await completion for success. Cancellation is cooperative; AES-KDF checks every 1024 rounds, and Argon2 completes its current transformation before cancellation is surfaced.

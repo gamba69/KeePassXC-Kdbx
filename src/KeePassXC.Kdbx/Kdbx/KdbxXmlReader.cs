@@ -41,10 +41,8 @@ internal class KdbxXmlReader
         _ct = ct;
     }
 
-    public void ReadFrom(Stream stream)
+    public void ReadFrom(Stream stream, Action? verifyEnd = null)
     {
-        if (!stream.CanSeek) throw new NotSupportedException("XML input must be seekable.");
-        long start = stream.Position;
         var settings = new XmlReaderSettings
         {
             DtdProcessing = DtdProcessing.Prohibit,
@@ -52,19 +50,11 @@ internal class KdbxXmlReader
             MaxCharactersInDocument = _limits.MaxXmlCharacters,
             CloseInput = false
         };
-        using (var scan = XmlReader.Create(stream, settings))
-        {
-            int nodes = 0;
-            while (scan.Read())
-            {
-                _ct.ThrowIfCancellationRequested();
-                if (scan.Depth > _limits.MaxXmlDepth || ++nodes > _limits.MaxXmlNodes)
-                    throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX XML complexity limit exceeded.");
-            }
-        }
-        stream.Position = start;
-        using var reader = XmlReader.Create(stream, settings);
+        using var reader = new GuardedXmlReader(XmlReader.Create(stream, settings), _limits, _ct);
         var xml = XDocument.Load(reader);
+        // For streaming file I/O, finish authentication/padding before any model
+        // content is installed, even when XML parsing stops at the root end.
+        verifyEnd?.Invoke();
         var keePassFile = xml.Root
             ?? throw new InvalidDataException("Missing root XML element.");
 

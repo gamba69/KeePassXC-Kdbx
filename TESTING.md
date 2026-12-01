@@ -26,3 +26,7 @@ After a successful full build, open both files under `publish/aot-smoke/fixtures
 ## Security hardening regression suite
 
 SecurityHardeningTests checks disposable key snapshots, use-after-dispose, content fingerprints (including unchanged length/time), stale saves, existing destinations, failed reload rollback, authentication/integrity/resource classifications, unsupported XML and orphan binaries, lossy downgrade and key-file no-overwrite. All synthetic file fixtures use public test credentials. Run the full build including the NuGet advisory gate and Native AOT. Expanded concurrent-operation fault injection and cross-process races remain pending; the fingerprint mechanism is not a cross-process CAS.
+
+## Streaming regressions
+
+`StreamingTests` exercises multi-block KDBX 3/4 round trips with AES, ChaCha20 and Twofish, compressed/uncompressed variants, tiny block boundaries, corrupted terminators, rejection before exposure of bad-HMAC data, output budgets, cancellation from progress while preserving the original file, and cancellation while queued for a KDF. Existing independent fixtures and security regressions are unchanged. Run the full build including Native AOT. Peak allocation measurements, broader failure injection and fuzzing remain separate release gates.

@@ -48,8 +48,11 @@ public class AesKdf : IKdf
     // DerivedKey = SHA256(ECB(left, seed, rounds) ∥ ECB(right, seed, rounds))
     // where left = rawKey[0..16], right = rawKey[16..32]
     /// <inheritdoc/>
-    public byte[] Transform(byte[] rawKey)
+    public byte[] Transform(byte[] rawKey) => Transform(rawKey, CancellationToken.None);
+
+    internal byte[] Transform(byte[] rawKey, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(rawKey);
         if (rawKey.Length != 32) throw new ArgumentException("AES-KDF input must be 32 bytes.", nameof(rawKey));
         using var aes = Aes.Create();
@@ -68,11 +71,13 @@ public class AesKdf : IKdf
             using var encryptor = aes.CreateEncryptor();
             for (ulong i = 0; i < Rounds; i++)
             {
+                if ((i & 1023UL) == 0) ct.ThrowIfCancellationRequested();
                 encryptor.TransformBlock(left, 0, 16, leftBuf, 0);
                 encryptor.TransformBlock(right, 0, 16, rightBuf, 0);
                 (left, leftBuf) = (leftBuf, left);
                 (right, rightBuf) = (rightBuf, right);
             }
+            ct.ThrowIfCancellationRequested();
             left.CopyTo(combined, 0);
             right.CopyTo(combined, 16);
             return SHA256.HashData(combined);

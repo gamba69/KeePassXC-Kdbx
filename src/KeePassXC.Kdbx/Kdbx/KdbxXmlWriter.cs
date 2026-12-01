@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Security.Cryptography;
 using System.Xml.Linq;
+using System.Xml;
 
 namespace KeePassXC.Kdbx;
 
@@ -16,29 +17,47 @@ internal class KdbxXmlWriter
     private readonly KdbxDatabase _db;
     private readonly ProtectedStream _ps;
     private readonly bool _isV4;
+    private readonly CancellationToken _ct;
     private readonly List<(bool IsProtected, byte[] Data)> _binaryPool;
 
     // Exposed for KdbxWriter.WriteV4 so it can write binaries to the inner header
     // before calling WriteTo(). Pool is built eagerly in the constructor.
     public IReadOnlyList<(bool IsProtected, byte[] Data)> BinaryPool => _binaryPool;
 
-    public KdbxXmlWriter(KdbxDatabase db, ProtectedStream ps, bool isV4)
+    public KdbxXmlWriter(KdbxDatabase db, ProtectedStream ps, bool isV4, CancellationToken ct = default)
     {
         _db = db;
         _ps = ps;
         _isV4 = isV4;
+        _ct = ct;
         _binaryPool = BuildBinaryPool();
     }
 
-    public void WriteTo(Stream stream)
+    public void WriteTo(Stream stream, KdbxResourceLimits? limits = null, CancellationToken ct = default)
     {
+        limits ??= _db.ResourceLimits.Snapshot();
+        ct.ThrowIfCancellationRequested();
         var xml = new XDocument(
             new XElement("KeePassFile",
                 WriteMeta(_db.Metadata!),
                 new XElement("Root", WriteGroup(_db.RootGroup!))
             )
         );
-        xml.Save(stream);
+        // No indentation: the emitted XML vocabulary and the DOM node scan
+        // have the same structure. Reserve one node for the XML declaration.
+        using (var scan = new GuardedXmlReader(xml.CreateReader(), limits, ct))
+        {
+            int count = 1;
+            while (scan.Read())
+                if (++count > limits.MaxXmlNodes)
+                    throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX XML node limit exceeded.");
+        }
+        using var text = new StreamWriter(stream, new UTF8Encoding(false, true), 4096, leaveOpen: true);
+        using var bounded = new BudgetTextWriter(text, limits.MaxXmlCharacters, ct);
+        using var writer = XmlWriter.Create(bounded, new XmlWriterSettings { CloseOutput = false, Indent = false });
+        xml.Save(writer);
+        writer.Flush();
+        bounded.Flush();
     }
 
     // ── Meta ──────────────────────────────────────────────────────────────────
@@ -63,6 +82,7 @@ internal class KdbxXmlWriter
             var iconsEl = new XElement("CustomIcons");
             foreach (var icon in meta.CustomIcons)
             {
+                _ct.ThrowIfCancellationRequested();
                 var iconEl = new XElement("Icon",
                     new XElement("UUID", GuidToBase64(icon.Uuid)),
                     new XElement("Data", Convert.ToBase64String(icon.Data))
@@ -83,6 +103,7 @@ internal class KdbxXmlWriter
             var binariesEl = new XElement("Binaries");
             for (int i = 0; i < _binaryPool.Count; i++)
             {
+                _ct.ThrowIfCancellationRequested();
                 byte[] compressed = CompressGzip(_binaryPool[i].Data);
                 binariesEl.Add(new XElement("Binary",
                     new XAttribute("ID", i),
@@ -100,6 +121,7 @@ internal class KdbxXmlWriter
 
     private XElement WriteGroup(Group group)
     {
+        _ct.ThrowIfCancellationRequested();
         var el = new XElement("Group",
             new XElement("UUID", GuidToBase64(group.Uuid)),
             new XElement("Name", group.Name),
@@ -128,6 +150,7 @@ internal class KdbxXmlWriter
 
     private XElement WriteEntry(Entry entry)
     {
+        _ct.ThrowIfCancellationRequested();
         var el = new XElement("Entry",
             new XElement("UUID", GuidToBase64(entry.Uuid)),
             new XElement("IconID", entry.IconId),
@@ -142,6 +165,7 @@ internal class KdbxXmlWriter
 
         foreach (var (key, entryStr) in entry.Strings)
         {
+            _ct.ThrowIfCancellationRequested();
             XElement valEl;
             if (entryStr.Protected)
             {
@@ -168,6 +192,7 @@ internal class KdbxXmlWriter
         // Binaries — write pool index as <Value Ref="N"/>
         foreach (var bin in entry.Binaries)
         {
+            _ct.ThrowIfCancellationRequested();
             int idx = GetBinaryIndex(bin.Data, bin.IsProtected);
             if (idx < 0) throw new InvalidOperationException("Attachment is missing from the binary pool.");
             el.Add(new XElement("Binary",
@@ -235,8 +260,9 @@ internal class KdbxXmlWriter
         return pool;
     }
 
-    private static void CollectGroupBinaries(Group group, List<(bool IsProtected, byte[] Data)> pool)
+    private void CollectGroupBinaries(Group group, List<(bool IsProtected, byte[] Data)> pool)
     {
+        _ct.ThrowIfCancellationRequested();
         foreach (var entry in group.Entries)
         {
             CollectEntryBinaries(entry, pool);
@@ -245,8 +271,9 @@ internal class KdbxXmlWriter
             CollectGroupBinaries(sub, pool);
     }
 
-    private static void CollectEntryBinaries(Entry entry, List<(bool IsProtected, byte[] Data)> pool)
+    private void CollectEntryBinaries(Entry entry, List<(bool IsProtected, byte[] Data)> pool)
     {
+        _ct.ThrowIfCancellationRequested();
         foreach (var bin in entry.Binaries)
             if (!pool.Any(p => p.IsProtected == bin.IsProtected && p.Data.SequenceEqual(bin.Data)))
                 pool.Add((bin.IsProtected, bin.Data));

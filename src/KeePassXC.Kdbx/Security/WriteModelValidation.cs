@@ -9,9 +9,13 @@ internal static class WriteModelValidation
         long nodes = 0;
         long binaryBytes = 0;
         long binaryCount = 0;
+        long textCharacters = 0;
         var uniqueBinaries = new HashSet<(byte[] Data, bool Protected)>();
         pending.Push((db.RootGroup, 2));
-        foreach (var icon in db.Metadata.CustomIcons) Charge(icon.Data);
+        ChargeText(db.Metadata.Name);
+        ChargeText(db.Metadata.Description);
+        ChargeText(db.Metadata.DefaultUserName);
+        foreach (var icon in db.Metadata.CustomIcons) { Charge(icon.Data); ChargeText(icon.Name); }
         while (pending.TryPop(out var item))
         {
             ct.ThrowIfCancellationRequested();
@@ -20,13 +24,31 @@ internal static class WriteModelValidation
                 throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX model complexity limit exceeded or repeated model object.");
             if (item.Node is Group group)
             {
+                ChargeText(group.Name);
+                ChargeText(group.Notes);
                 foreach (var sub in group.Groups) pending.Push((sub, item.Depth + 1));
                 foreach (var childEntry in group.Entries) pending.Push((childEntry, item.Depth + 1));
             }
             else if (item.Node is Entry entry)
             {
+                ChargeText(entry.ForegroundColor);
+                ChargeText(entry.BackgroundColor);
+                ChargeText(entry.OverrideUrl);
+                ChargeText(entry.Tags);
+                ChargeText(entry.AutoType.DefaultSequence);
+                foreach (var association in entry.AutoType.Associations)
+                {
+                    ChargeText(association.Window);
+                    ChargeText(association.Sequence);
+                }
+                foreach (var (key, value) in entry.Strings)
+                {
+                    ChargeText(key);
+                    ChargeText(value.Value);
+                }
                 foreach (var binary in entry.Binaries)
                 {
+                    ChargeText(binary.Name);
                     if (db.Settings.Format == KdbxFormat.Kdbx3 && binary.IsProtected)
                         throw KdbxFailure.Mark(KdbxErrorCode.DataLossRisk, "KDBX 3 cannot preserve binary protection flags.");
                     if (uniqueBinaries.Add((binary.Data, binary.IsProtected))) Charge(binary.Data);
@@ -35,6 +57,13 @@ internal static class WriteModelValidation
             }
             if ((long)pending.Count + nodes > limits.MaxXmlNodes)
                 throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX model node limit exceeded.");
+        }
+
+        void ChargeText(string? value)
+        {
+            ct.ThrowIfCancellationRequested();
+            if ((textCharacters += value?.Length ?? 0) > limits.MaxXmlCharacters)
+                throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX model text budget exceeded.");
         }
 
         void Charge(byte[] data)

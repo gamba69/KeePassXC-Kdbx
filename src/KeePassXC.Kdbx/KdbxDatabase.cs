@@ -54,6 +54,25 @@ public sealed class KdbxDatabase : IDisposable
 
     private CompositeKey _key = new();
     private readonly object _operationGate = new();
+    private bool _operationActive;
+    private readonly long[] _reportedBytes = new long[7];
+    private Action<KdbxOperationStage, long>? _activeProgress;
+
+    /// <summary>Optional synchronous progress callback. Counts are bytes per stage (zero for non-byte stages).
+    /// Do not modify the database, dispose it or start library operations from the callback.
+    /// Exceptions from the callback abort the operation before commit. UI hosts should marshal asynchronously.
+    /// </summary>
+    public Action<KdbxOperationStage, long>? Progress { get; set; }
+
+    internal void ReportProgress(KdbxOperationStage stage, long bytes)
+    {
+        var callback = _activeProgress;
+        if (callback is null) return;
+        int index = (int)stage;
+        if (_reportedBytes[index] >= 0 && bytes - _reportedBytes[index] < 64 * 1024) return;
+        _reportedBytes[index] = bytes;
+        callback(stage, bytes);
+    }
     private static readonly object CommitGate = new();
     private volatile bool _disposed;
     private byte[]? _fileFingerprint;
@@ -74,12 +93,20 @@ public sealed class KdbxDatabase : IDisposable
         try
         {
             EnsureActive();
-            try { action(); }
-            catch (Exception ex) when (KdbxFailure.TryClassify(ex, out _))
+            if (_operationActive) throw new KdbxException(KdbxErrorCode.Conflict);
+            _operationActive = true;
+            _activeProgress = Progress;
+            Array.Fill(_reportedBytes, -1L);
+            try
             {
-                KdbxFailure.TryClassify(ex, out var code);
-                throw new KdbxException(code);
+                try { action(); }
+                catch (Exception ex) when (KdbxFailure.TryClassify(ex, out _))
+                {
+                    KdbxFailure.TryClassify(ex, out var code);
+                    throw new KdbxException(code);
+                }
             }
+            finally { _activeProgress = null; _operationActive = false; }
         }
         finally { Monitor.Exit(_operationGate); }
     }
@@ -248,6 +275,7 @@ public sealed class KdbxDatabase : IDisposable
             byte[] fingerprint;
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
+                ReportProgress(KdbxOperationStage.VerifySource, 0);
                 fingerprint = FileFingerprint.Compute(stream, limits.MaxFileBytes, ct);
                 stream.Position = 0;
                 try { new KdbxReader(this, ct).ReadFrom(stream); }
@@ -367,6 +395,7 @@ public sealed class KdbxDatabase : IDisposable
             else if (File.Exists(destination.FullName) || Directory.Exists(destination.FullName))
                 throw new KdbxException(KdbxErrorCode.Conflict);
         }
+        ReportProgress(KdbxOperationStage.VerifySource, 0);
         lock (CommitGate) VerifyDestination();
         string temporary = Path.Combine(destination.DirectoryName!, $".kdbx-{Guid.NewGuid():N}.tmp");
         bool created = false;
@@ -382,6 +411,7 @@ public sealed class KdbxDatabase : IDisposable
             byte[] fingerprint;
             using (var stream = File.OpenRead(temporary))
                 fingerprint = FileFingerprint.Compute(stream, limits.MaxFileBytes, ct);
+            ReportProgress(KdbxOperationStage.Commit, 0);
             lock (CommitGate)
             {
                 VerifyDestination();
@@ -428,6 +458,7 @@ public sealed class KdbxDatabase : IDisposable
         lock (_operationGate)
         {
             if (_disposed) return;
+            if (_operationActive) throw new KdbxException(KdbxErrorCode.Conflict);
             _disposed = true;
             Dispose(true);
             _fileFingerprint = null;

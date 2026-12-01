@@ -71,3 +71,7 @@ MIT; original copyright and modification notice are included in [LICENSE](LICENS
 ## Naming
 
 The repository uses `KeePassXC-Kdbx`; the NuGet package, assembly, namespace and C# project use `KeePassXC.Kdbx`. The AOT example is `examples/KeePassXC.Kdbx.Example`, following the KeePassXC Cloud Transport naming convention.
+
+## Streaming operations
+
+The library streams block framing, encryption and compression, with a guarded XML parser. The mutable model and XML DOM remain in memory. See [API.md](API.md) for stage-local progress and cancellation and [SECURITY.md](SECURITY.md) for resource limits and remaining restrictions.

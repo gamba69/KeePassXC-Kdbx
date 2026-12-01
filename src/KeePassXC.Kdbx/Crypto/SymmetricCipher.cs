@@ -125,115 +125,204 @@ internal class SymmetricCipher
         return new TwoFishCipherStream(inner, cipher, encrypt);
     }
 
-    // Wraps a BouncyCastle IStreamCipher (ChaCha20) as a .NET Stream
-    private sealed class ChaCha20CipherStream : Stream
+    // Bounded scratch space even when a caller writes a large attachment.
+    private sealed class ChaCha20CipherStream(Stream inner, IStreamCipher cipher) : Stream
     {
-
-        private readonly Stream _inner;
-        private readonly IStreamCipher _cipher;
-
-        public ChaCha20CipherStream(Stream inner, IStreamCipher cipher)
-        {
-            _inner = inner;
-            _cipher = cipher;
-        }
-
-        public override bool CanRead => _inner.CanRead;
-        public override bool CanWrite => _inner.CanWrite;
+        private readonly byte[] _scratch = new byte[64 * 1024];
+        private bool _disposed;
+        public override bool CanRead => !_disposed && inner.CanRead;
+        public override bool CanWrite => !_disposed && inner.CanWrite;
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count)
         {
-            var tmp = new byte[count];
-            int n = _inner.Read(tmp, 0, count);
-            if (n > 0) _cipher.ProcessBytes(tmp, 0, n, buffer, offset);
-            return n;
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _ = buffer.AsSpan(offset, count);
+            if (count == 0) return 0;
+            int n = inner.Read(_scratch, 0, Math.Min(count, _scratch.Length));
+            try
+            {
+                if (n > 0) cipher.ProcessBytes(_scratch, 0, n, buffer, offset);
+                return n;
+            }
+            finally { CryptographicOperations.ZeroMemory(_scratch.AsSpan(0, n)); }
         }
-
         public override void Write(byte[] buffer, int offset, int count)
         {
-            var output = new byte[count];
-            _cipher.ProcessBytes(buffer, offset, count, output, 0);
-            _inner.Write(output, 0, count);
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _ = buffer.AsSpan(offset, count);
+            while (count > 0)
+            {
+                int n = Math.Min(count, _scratch.Length);
+                try
+                {
+                    cipher.ProcessBytes(buffer, offset, n, _scratch, 0);
+                    inner.Write(_scratch, 0, n);
+                }
+                finally { CryptographicOperations.ZeroMemory(_scratch.AsSpan(0, n)); }
+                offset += n;
+                count -= n;
+            }
         }
-
-        public override void Flush() => _inner.Flush();
+        public override int Read(Span<byte> buffer)
+        {
+            if (buffer.IsEmpty) return 0;
+            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, 64 * 1024));
+            try
+            {
+                int n = Read(rented, 0, Math.Min(buffer.Length, 64 * 1024));
+                rented.AsSpan(0, n).CopyTo(buffer);
+                return n;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(rented);
+                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (buffer.IsEmpty) return;
+            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, 64 * 1024));
+            try
+            {
+                while (!buffer.IsEmpty)
+                {
+                    int n = Math.Min(buffer.Length, 64 * 1024);
+                    buffer[..n].CopyTo(rented);
+                    Write(rented, 0, n);
+                    buffer = buffer[n..];
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(rented);
+                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+        public override void Flush() => inner.Flush();
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
-
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _inner.Dispose();
+            if (disposing && !_disposed)
+            {
+                _disposed = true;
+                CryptographicOperations.ZeroMemory(_scratch);
+                inner.Dispose();
+            }
             base.Dispose(disposing);
         }
     }
 
-    // Wraps a BouncyCastle PaddedBufferedBlockCipher (Twofish-CBC+PKCS7) as a .NET Stream.
-    // Encryption: buffers all writes, flushes with DoFinal (PKCS7 pad) on Dispose.
-    // Decryption: reads all ciphertext eagerly, decrypts with DoFinal (PKCS7 strip) on first Read.
-    private sealed class TwoFishCipherStream : Stream
+    // BouncyCastle retains the final CBC block until DoFinal checks or writes
+    // padding. Only fixed-size input/output scratch buffers are held here.
+    private sealed class TwoFishCipherStream(Stream inner, PaddedBufferedBlockCipher cipher, bool encrypt) : Stream
     {
-
-        private readonly Stream _inner;
-        private readonly PaddedBufferedBlockCipher _cipher;
-        private readonly bool _encrypt;
-        private readonly MemoryStream _writeBuffer;
-        private MemoryStream? _readBuffer;
-        private byte[]? _readPlaintext;
+        private readonly byte[] _input = new byte[64 * 1024];
+        private readonly byte[] _output = new byte[64 * 1024 + 32];
+        private int _offset;
+        private int _available;
+        private bool _finished;
         private bool _disposed;
-
-        public TwoFishCipherStream(Stream inner, PaddedBufferedBlockCipher cipher, bool encrypt)
-        {
-            _inner = inner;
-            _cipher = cipher;
-            _encrypt = encrypt;
-            _writeBuffer = new SensitiveMemoryStream();
-        }
-
-        public override bool CanRead => !_encrypt;
-        public override bool CanWrite => _encrypt;
+        private bool _faulted;
+        public override bool CanRead => !_disposed && !encrypt;
+        public override bool CanWrite => !_disposed && encrypt;
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count)
         {
-            if (_readBuffer == null)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (encrypt) throw new NotSupportedException();
+            _ = buffer.AsSpan(offset, count);
+            if (count == 0) return 0;
+            while (_available == 0 && !_finished)
             {
-                // Decrypt all ciphertext at once to handle PKCS7 padding correctly.
-                using var ms = new MemoryStream();
-                _inner.CopyTo(ms);
-                byte[] ct = ms.ToArray();
-                byte[] out_ = new byte[_cipher.GetOutputSize(ct.Length)];
+                CryptographicOperations.ZeroMemory(_output);
+                _offset = 0;
+                int n = inner.Read(_input, 0, _input.Length);
                 try
                 {
-                    int n = _cipher.ProcessBytes(ct, 0, ct.Length, out_, 0);
-                    n += _cipher.DoFinal(out_, n);
-                    _readBuffer = new MemoryStream(out_, 0, n);
-                    _readPlaintext = out_;
+                    if (n == 0)
+                    {
+                        _available = cipher.DoFinal(_output, 0);
+                        _finished = true;
+                    }
+                    else _available = cipher.ProcessBytes(_input, 0, n, _output, 0);
                 }
-                catch { CryptographicOperations.ZeroMemory(out_); throw; }
+                catch (Org.BouncyCastle.Crypto.InvalidCipherTextException)
+                {
+                    throw new CryptographicException("Invalid Twofish ciphertext padding.");
+                }
+                finally { CryptographicOperations.ZeroMemory(_input.AsSpan(0, n)); }
             }
-            return _readBuffer.Read(buffer, offset, count);
+            int take = Math.Min(count, _available);
+            _output.AsSpan(_offset, take).CopyTo(buffer.AsSpan(offset));
+            CryptographicOperations.ZeroMemory(_output.AsSpan(_offset, take));
+            _offset += take;
+            _available -= take;
+            return take;
         }
-
-        public override void Write(byte[] buffer, int offset, int count) =>
-            _writeBuffer.Write(buffer, offset, count);
-
-        public override void Flush() => _inner.Flush();
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!encrypt) throw new NotSupportedException();
+            _ = buffer.AsSpan(offset, count);
+            try
+            {
+                while (count > 0)
+                {
+                    int n = Math.Min(count, _input.Length);
+                    int output = cipher.ProcessBytes(buffer, offset, n, _output, 0);
+                    if (output > 0) inner.Write(_output, 0, output);
+                    offset += n;
+                    count -= n;
+                }
+            }
+            catch { _faulted = true; throw; }
+            finally { CryptographicOperations.ZeroMemory(_output); }
+        }
+        public override int Read(Span<byte> buffer)
+        {
+            if (buffer.IsEmpty) return 0;
+            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, 64 * 1024));
+            try
+            {
+                int n = Read(rented, 0, Math.Min(buffer.Length, 64 * 1024));
+                rented.AsSpan(0, n).CopyTo(buffer);
+                return n;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(rented);
+                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (buffer.IsEmpty) return;
+            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, 64 * 1024));
+            try
+            {
+                while (!buffer.IsEmpty)
+                {
+                    int n = Math.Min(buffer.Length, 64 * 1024);
+                    buffer[..n].CopyTo(rented);
+                    Write(rented, 0, n);
+                    buffer = buffer[n..];
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(rented);
+                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+        public override void Flush() => inner.Flush();
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
-
         protected override void Dispose(bool disposing)
         {
             if (disposing && !_disposed)
@@ -241,25 +330,17 @@ internal class SymmetricCipher
                 _disposed = true;
                 try
                 {
-                    if (_encrypt)
+                    if (encrypt && !_faulted)
                     {
-                        byte[] input = _writeBuffer.ToArray();
-                        try
-                        {
-                            byte[] output = new byte[_cipher.GetOutputSize(input.Length)];
-                            int n = _cipher.ProcessBytes(input, 0, input.Length, output, 0);
-                            n += _cipher.DoFinal(output, n);
-                            _inner.Write(output, 0, n);
-                        }
-                        finally { CryptographicOperations.ZeroMemory(input); }
+                        int n = cipher.DoFinal(_output, 0);
+                        if (n > 0) inner.Write(_output, 0, n);
                     }
                 }
                 finally
                 {
-                    _writeBuffer.Dispose();
-                    _readBuffer?.Dispose();
-                    if (_readPlaintext is not null) CryptographicOperations.ZeroMemory(_readPlaintext);
-                    _inner.Dispose();
+                    CryptographicOperations.ZeroMemory(_input);
+                    CryptographicOperations.ZeroMemory(_output);
+                    inner.Dispose();
                 }
             }
             base.Dispose(disposing);

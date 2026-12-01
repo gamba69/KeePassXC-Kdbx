@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.3] - 2026-12-01
+
+- Stream authenticated/hashed blocks, encryption, compression and XML I/O without full serialized payload copies. Bound ChaCha20 and Twofish scratch buffers.
+- Enforce output file, payload, block, node and XML character budgets while writing; preflight model text and attachment budgets.
+- Serialize database KDF execution process-wide, allow cancellation while waiting and during AES-KDF, and discard a completed Argon2 result if cancelled.
+- Expose stage-local byte progress and guard synchronous callback re-entry on the same database.
+- Add streaming, limits, cancellation, authentication and KDF admission regression tests.
+
 ## [0.2.2] - 2026-12-01
 
 - Snapshot caller-owned composite keys; add explicit disposable key lifecycle and reject reuse of disposed databases and credentials.
