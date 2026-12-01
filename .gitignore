@@ -11,5 +11,6 @@ TestResults/
 *.patch
 *.zip
 *.kdbx
+!src/KeePassXC.Kdbx/
 !tests/KeePassXC.Kdbx.Tests/rsc/*.kdbx
 *.keyx

@@ -1,0 +1,2 @@
+#nullable enable
+KeePassXC.Kdbx.CompositeKey.AddComponent(byte[]! component) -> KeePassXC.Kdbx.CompositeKey!

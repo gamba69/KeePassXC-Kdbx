@@ -1,0 +1,263 @@
+#nullable enable
+override KeePassXC.Kdbx.KdbxVersion.Equals(object? other) -> bool
+override KeePassXC.Kdbx.KdbxVersion.GetHashCode() -> int
+override KeePassXC.Kdbx.KdbxVersion.ToString() -> string!
+KeePassXC.Kdbx.AesKdf
+KeePassXC.Kdbx.AesKdf.AesKdf(byte[]! seed, ulong rounds) -> void
+KeePassXC.Kdbx.AesKdf.Rounds.get -> ulong
+KeePassXC.Kdbx.AesKdf.Seed.get -> byte[]!
+KeePassXC.Kdbx.AesKdf.Transform(byte[]! rawKey) -> byte[]!
+KeePassXC.Kdbx.Argon2Kdf
+KeePassXC.Kdbx.Argon2Kdf.Argon2Kdf(byte[]! salt, int parallelism, int memoryKib, int iterations, KeePassXC.Kdbx.Argon2Type type = KeePassXC.Kdbx.Argon2Type.Id) -> void
+KeePassXC.Kdbx.Argon2Kdf.Iterations.get -> int
+KeePassXC.Kdbx.Argon2Kdf.MemoryKib.get -> int
+KeePassXC.Kdbx.Argon2Kdf.Parallelism.get -> int
+KeePassXC.Kdbx.Argon2Kdf.Salt.get -> byte[]!
+KeePassXC.Kdbx.Argon2Kdf.Transform(byte[]! rawKey) -> byte[]!
+KeePassXC.Kdbx.Argon2Kdf.Type.get -> KeePassXC.Kdbx.Argon2Type
+KeePassXC.Kdbx.Argon2Type
+KeePassXC.Kdbx.Argon2Type.D = 0 -> KeePassXC.Kdbx.Argon2Type
+KeePassXC.Kdbx.Argon2Type.Id = 1 -> KeePassXC.Kdbx.Argon2Type
+KeePassXC.Kdbx.AutoType
+KeePassXC.Kdbx.AutoType.Associations.get -> System.Collections.Generic.List<KeePassXC.Kdbx.AutoTypeAssociation!>!
+KeePassXC.Kdbx.AutoType.Associations.set -> void
+KeePassXC.Kdbx.AutoType.AutoType() -> void
+KeePassXC.Kdbx.AutoType.Clone() -> KeePassXC.Kdbx.AutoType!
+KeePassXC.Kdbx.AutoType.DataTransferObfuscation.get -> int
+KeePassXC.Kdbx.AutoType.DataTransferObfuscation.set -> void
+KeePassXC.Kdbx.AutoType.DefaultSequence.get -> string!
+KeePassXC.Kdbx.AutoType.DefaultSequence.set -> void
+KeePassXC.Kdbx.AutoType.Enabled.get -> bool
+KeePassXC.Kdbx.AutoType.Enabled.set -> void
+KeePassXC.Kdbx.AutoTypeAssociation
+KeePassXC.Kdbx.AutoTypeAssociation.AutoTypeAssociation() -> void
+KeePassXC.Kdbx.AutoTypeAssociation.Sequence.get -> string!
+KeePassXC.Kdbx.AutoTypeAssociation.Sequence.set -> void
+KeePassXC.Kdbx.AutoTypeAssociation.Window.get -> string!
+KeePassXC.Kdbx.AutoTypeAssociation.Window.set -> void
+KeePassXC.Kdbx.CipherAlgorithm
+KeePassXC.Kdbx.CipherAlgorithm.Aes128Cbc = 0 -> KeePassXC.Kdbx.CipherAlgorithm
+KeePassXC.Kdbx.CipherAlgorithm.Aes256Cbc = 1 -> KeePassXC.Kdbx.CipherAlgorithm
+KeePassXC.Kdbx.CipherAlgorithm.ChaCha20 = 2 -> KeePassXC.Kdbx.CipherAlgorithm
+KeePassXC.Kdbx.CipherAlgorithm.Twofish256Cbc = 3 -> KeePassXC.Kdbx.CipherAlgorithm
+KeePassXC.Kdbx.CompositeKey
+KeePassXC.Kdbx.CompositeKey.AddKeyFile(string! path) -> KeePassXC.Kdbx.CompositeKey!
+KeePassXC.Kdbx.CompositeKey.AddPassword(string! password) -> KeePassXC.Kdbx.CompositeKey!
+KeePassXC.Kdbx.CompositeKey.CompositeKey() -> void
+KeePassXC.Kdbx.CompositeKey.CompositeKey(string! password) -> void
+KeePassXC.Kdbx.CompositeKey.CompositeKey(string! password, string! keyFile) -> void
+KeePassXC.Kdbx.CustomIcon
+KeePassXC.Kdbx.CustomIcon.CustomIcon() -> void
+KeePassXC.Kdbx.CustomIcon.Data.get -> byte[]!
+KeePassXC.Kdbx.CustomIcon.Data.set -> void
+KeePassXC.Kdbx.CustomIcon.LastModificationTime.get -> System.DateTime?
+KeePassXC.Kdbx.CustomIcon.LastModificationTime.set -> void
+KeePassXC.Kdbx.CustomIcon.Name.get -> string!
+KeePassXC.Kdbx.CustomIcon.Name.set -> void
+KeePassXC.Kdbx.CustomIcon.Uuid.get -> System.Guid
+KeePassXC.Kdbx.CustomIcon.Uuid.set -> void
+KeePassXC.Kdbx.Entry
+KeePassXC.Kdbx.Entry.AutoType.get -> KeePassXC.Kdbx.AutoType!
+KeePassXC.Kdbx.Entry.AutoType.set -> void
+KeePassXC.Kdbx.Entry.BackgroundColor.get -> string!
+KeePassXC.Kdbx.Entry.BackgroundColor.set -> void
+KeePassXC.Kdbx.Entry.Binaries.get -> System.Collections.Generic.List<KeePassXC.Kdbx.EntryBinary!>!
+KeePassXC.Kdbx.Entry.Binaries.set -> void
+KeePassXC.Kdbx.Entry.Clone() -> KeePassXC.Kdbx.Entry!
+KeePassXC.Kdbx.Entry.CustomIconUuid.get -> System.Guid
+KeePassXC.Kdbx.Entry.CustomIconUuid.set -> void
+KeePassXC.Kdbx.Entry.Database.get -> KeePassXC.Kdbx.KdbxDatabase?
+KeePassXC.Kdbx.Entry.Delete() -> void
+KeePassXC.Kdbx.Entry.Entry() -> void
+KeePassXC.Kdbx.Entry.ForegroundColor.get -> string!
+KeePassXC.Kdbx.Entry.ForegroundColor.set -> void
+KeePassXC.Kdbx.Entry.History.get -> System.Collections.Generic.List<KeePassXC.Kdbx.Entry!>!
+KeePassXC.Kdbx.Entry.History.set -> void
+KeePassXC.Kdbx.Entry.IconId.get -> int
+KeePassXC.Kdbx.Entry.IconId.set -> void
+KeePassXC.Kdbx.Entry.MoveTo(KeePassXC.Kdbx.Group! group) -> void
+KeePassXC.Kdbx.Entry.Notes.get -> string!
+KeePassXC.Kdbx.Entry.Notes.set -> void
+KeePassXC.Kdbx.Entry.OverrideUrl.get -> string!
+KeePassXC.Kdbx.Entry.OverrideUrl.set -> void
+KeePassXC.Kdbx.Entry.ParentGroup.get -> KeePassXC.Kdbx.Group?
+KeePassXC.Kdbx.Entry.Password.get -> string!
+KeePassXC.Kdbx.Entry.Password.set -> void
+KeePassXC.Kdbx.Entry.Strings.get -> System.Collections.Generic.Dictionary<string!, KeePassXC.Kdbx.EntryString!>!
+KeePassXC.Kdbx.Entry.Strings.set -> void
+KeePassXC.Kdbx.Entry.Tags.get -> string!
+KeePassXC.Kdbx.Entry.Tags.set -> void
+KeePassXC.Kdbx.Entry.Times.get -> KeePassXC.Kdbx.Times!
+KeePassXC.Kdbx.Entry.Times.set -> void
+KeePassXC.Kdbx.Entry.Title.get -> string!
+KeePassXC.Kdbx.Entry.Title.set -> void
+KeePassXC.Kdbx.Entry.Update(System.Action<KeePassXC.Kdbx.Entry!>! update) -> void
+KeePassXC.Kdbx.Entry.Url.get -> string!
+KeePassXC.Kdbx.Entry.Url.set -> void
+KeePassXC.Kdbx.Entry.UserName.get -> string!
+KeePassXC.Kdbx.Entry.UserName.set -> void
+KeePassXC.Kdbx.Entry.Uuid.get -> System.Guid
+KeePassXC.Kdbx.Entry.Uuid.set -> void
+KeePassXC.Kdbx.EntryBinary
+KeePassXC.Kdbx.EntryBinary.Data.get -> byte[]!
+KeePassXC.Kdbx.EntryBinary.Data.set -> void
+KeePassXC.Kdbx.EntryBinary.EntryBinary() -> void
+KeePassXC.Kdbx.EntryBinary.IsProtected.get -> bool
+KeePassXC.Kdbx.EntryBinary.IsProtected.set -> void
+KeePassXC.Kdbx.EntryBinary.Name.get -> string!
+KeePassXC.Kdbx.EntryBinary.Name.set -> void
+KeePassXC.Kdbx.EntryString
+KeePassXC.Kdbx.EntryString.EntryString() -> void
+KeePassXC.Kdbx.EntryString.Protected.get -> bool
+KeePassXC.Kdbx.EntryString.Protected.set -> void
+KeePassXC.Kdbx.EntryString.Value.get -> string!
+KeePassXC.Kdbx.EntryString.Value.set -> void
+KeePassXC.Kdbx.Group
+KeePassXC.Kdbx.Group.AddEntry(KeePassXC.Kdbx.Entry! entry) -> void
+KeePassXC.Kdbx.Group.AddGroup(KeePassXC.Kdbx.Group! group) -> void
+KeePassXC.Kdbx.Group.Clone() -> KeePassXC.Kdbx.Group!
+KeePassXC.Kdbx.Group.CustomIconUuid.get -> System.Guid
+KeePassXC.Kdbx.Group.CustomIconUuid.set -> void
+KeePassXC.Kdbx.Group.Database.get -> KeePassXC.Kdbx.KdbxDatabase?
+KeePassXC.Kdbx.Group.Delete() -> void
+KeePassXC.Kdbx.Group.EnableAutoType.get -> bool?
+KeePassXC.Kdbx.Group.EnableAutoType.set -> void
+KeePassXC.Kdbx.Group.EnableSearching.get -> bool?
+KeePassXC.Kdbx.Group.EnableSearching.set -> void
+KeePassXC.Kdbx.Group.Entries.get -> System.Collections.ObjectModel.ReadOnlyCollection<KeePassXC.Kdbx.Entry!>!
+KeePassXC.Kdbx.Group.FindAllEntries(System.Func<KeePassXC.Kdbx.Entry!, bool>! predicate) -> System.Collections.Generic.IEnumerable<KeePassXC.Kdbx.Entry!>!
+KeePassXC.Kdbx.Group.FindAllGroups(System.Func<KeePassXC.Kdbx.Group!, bool>! predicate) -> System.Collections.Generic.IEnumerable<KeePassXC.Kdbx.Group!>!
+KeePassXC.Kdbx.Group.FindEntry(string! title) -> KeePassXC.Kdbx.Entry?
+KeePassXC.Kdbx.Group.FindEntry(System.Func<KeePassXC.Kdbx.Entry!, bool>! predicate) -> KeePassXC.Kdbx.Entry?
+KeePassXC.Kdbx.Group.FindGroup(string! name) -> KeePassXC.Kdbx.Group?
+KeePassXC.Kdbx.Group.FindGroup(System.Func<KeePassXC.Kdbx.Group!, bool>! predicate) -> KeePassXC.Kdbx.Group?
+KeePassXC.Kdbx.Group.Group() -> void
+KeePassXC.Kdbx.Group.Groups.get -> System.Collections.ObjectModel.ReadOnlyCollection<KeePassXC.Kdbx.Group!>!
+KeePassXC.Kdbx.Group.IconId.get -> int
+KeePassXC.Kdbx.Group.IconId.set -> void
+KeePassXC.Kdbx.Group.IsAncestorOf(KeePassXC.Kdbx.Group! group) -> bool
+KeePassXC.Kdbx.Group.IsExpanded.get -> bool
+KeePassXC.Kdbx.Group.IsExpanded.set -> void
+KeePassXC.Kdbx.Group.MoveTo(KeePassXC.Kdbx.Group! parent) -> void
+KeePassXC.Kdbx.Group.Name.get -> string!
+KeePassXC.Kdbx.Group.Name.set -> void
+KeePassXC.Kdbx.Group.Notes.get -> string!
+KeePassXC.Kdbx.Group.Notes.set -> void
+KeePassXC.Kdbx.Group.ParentGroup.get -> KeePassXC.Kdbx.Group?
+KeePassXC.Kdbx.Group.RemoveEntry(KeePassXC.Kdbx.Entry! entry) -> void
+KeePassXC.Kdbx.Group.RemoveGroup(KeePassXC.Kdbx.Group! group) -> void
+KeePassXC.Kdbx.Group.Times.get -> KeePassXC.Kdbx.Times!
+KeePassXC.Kdbx.Group.Times.set -> void
+KeePassXC.Kdbx.Group.Uuid.get -> System.Guid
+KeePassXC.Kdbx.Group.Uuid.set -> void
+KeePassXC.Kdbx.IKdf
+KeePassXC.Kdbx.IKdf.Transform(byte[]! rawKey) -> byte[]!
+KeePassXC.Kdbx.KdbxDatabase
+KeePassXC.Kdbx.KdbxDatabase.Dispose() -> void
+KeePassXC.Kdbx.KdbxDatabase.FileInfo.get -> System.IO.FileInfo?
+KeePassXC.Kdbx.KdbxDatabase.FindAllEntries(System.Func<KeePassXC.Kdbx.Entry!, bool>! predicate) -> System.Collections.Generic.IEnumerable<KeePassXC.Kdbx.Entry!>!
+KeePassXC.Kdbx.KdbxDatabase.FindAllGroups(System.Func<KeePassXC.Kdbx.Group!, bool>! predicate) -> System.Collections.Generic.IEnumerable<KeePassXC.Kdbx.Group!>!
+KeePassXC.Kdbx.KdbxDatabase.FindEntry(string! title) -> KeePassXC.Kdbx.Entry?
+KeePassXC.Kdbx.KdbxDatabase.FindEntry(System.Func<KeePassXC.Kdbx.Entry!, bool>! predicate) -> KeePassXC.Kdbx.Entry?
+KeePassXC.Kdbx.KdbxDatabase.FindGroup(string! name) -> KeePassXC.Kdbx.Group?
+KeePassXC.Kdbx.KdbxDatabase.FindGroup(System.Func<KeePassXC.Kdbx.Group!, bool>! predicate) -> KeePassXC.Kdbx.Group?
+KeePassXC.Kdbx.KdbxDatabase.GetRecycleBin() -> KeePassXC.Kdbx.Group?
+KeePassXC.Kdbx.KdbxDatabase.HasChanges.get -> bool
+KeePassXC.Kdbx.KdbxDatabase.IsRecycleBinEnabled() -> bool
+KeePassXC.Kdbx.KdbxDatabase.KdbxDatabase() -> void
+KeePassXC.Kdbx.KdbxDatabase.KdbxDatabase(KeePassXC.Kdbx.CompositeKey! key) -> void
+KeePassXC.Kdbx.KdbxDatabase.KdbxDatabase(string! path) -> void
+KeePassXC.Kdbx.KdbxDatabase.KdbxDatabase(string! path, KeePassXC.Kdbx.CompositeKey! key) -> void
+KeePassXC.Kdbx.KdbxDatabase.KdbxDatabase(string! path, string! password) -> void
+KeePassXC.Kdbx.KdbxDatabase.KdbxDatabase(string! path, string! password, string! keyFile) -> void
+KeePassXC.Kdbx.KdbxDatabase.Metadata.get -> KeePassXC.Kdbx.Metadata!
+KeePassXC.Kdbx.KdbxDatabase.Open() -> void
+KeePassXC.Kdbx.KdbxDatabase.OpenAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KeePassXC.Kdbx.KdbxDatabase.RootGroup.get -> KeePassXC.Kdbx.Group!
+KeePassXC.Kdbx.KdbxDatabase.Save() -> void
+KeePassXC.Kdbx.KdbxDatabase.SaveAs(string! path) -> void
+KeePassXC.Kdbx.KdbxDatabase.SaveAsAsync(string! path, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KeePassXC.Kdbx.KdbxDatabase.SaveAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+KeePassXC.Kdbx.KdbxDatabase.Settings.get -> KeePassXC.Kdbx.KdbxSettings!
+KeePassXC.Kdbx.KdbxDatabase.Settings.set -> void
+KeePassXC.Kdbx.KdbxDatabase.Version.get -> KeePassXC.Kdbx.KdbxVersion!
+KeePassXC.Kdbx.KdbxFormat
+KeePassXC.Kdbx.KdbxFormat.Kdbx3 = 1 -> KeePassXC.Kdbx.KdbxFormat
+KeePassXC.Kdbx.KdbxFormat.Kdbx4 = 0 -> KeePassXC.Kdbx.KdbxFormat
+KeePassXC.Kdbx.KdbxSettings
+KeePassXC.Kdbx.KdbxSettings.Cipher.get -> KeePassXC.Kdbx.CipherAlgorithm
+KeePassXC.Kdbx.KdbxSettings.Cipher.set -> void
+KeePassXC.Kdbx.KdbxSettings.Format.get -> KeePassXC.Kdbx.KdbxFormat
+KeePassXC.Kdbx.KdbxSettings.Format.set -> void
+KeePassXC.Kdbx.KdbxSettings.InnerStreamAlgorithm.get -> KeePassXC.Kdbx.ProtectedStreamAlgorithm
+KeePassXC.Kdbx.KdbxSettings.InnerStreamAlgorithm.set -> void
+KeePassXC.Kdbx.KdbxSettings.IsCompressed.get -> bool
+KeePassXC.Kdbx.KdbxSettings.IsCompressed.set -> void
+KeePassXC.Kdbx.KdbxSettings.KdbxSettings() -> void
+KeePassXC.Kdbx.KdbxSettings.Kdf.get -> KeePassXC.Kdbx.IKdf!
+KeePassXC.Kdbx.KdbxSettings.Kdf.set -> void
+KeePassXC.Kdbx.KdbxVersion
+KeePassXC.Kdbx.KdbxVersion.CompareTo(KeePassXC.Kdbx.KdbxVersion? other) -> int
+KeePassXC.Kdbx.KdbxVersion.Equals(KeePassXC.Kdbx.KdbxVersion? other) -> bool
+KeePassXC.Kdbx.KdbxVersion.IsZero.get -> bool
+KeePassXC.Kdbx.KdbxVersion.KdbxVersion() -> void
+KeePassXC.Kdbx.KdbxVersion.KdbxVersion(ushort major, ushort minor) -> void
+KeePassXC.Kdbx.KdbxVersion.Major.get -> ushort
+KeePassXC.Kdbx.KdbxVersion.Minor.get -> ushort
+KeePassXC.Kdbx.KeyFile
+KeePassXC.Kdbx.KeyFileFormat
+KeePassXC.Kdbx.KeyFileFormat.Raw = 1 -> KeePassXC.Kdbx.KeyFileFormat
+KeePassXC.Kdbx.KeyFileFormat.Xml = 0 -> KeePassXC.Kdbx.KeyFileFormat
+KeePassXC.Kdbx.Metadata
+KeePassXC.Kdbx.Metadata.CustomIcons.get -> System.Collections.Generic.List<KeePassXC.Kdbx.CustomIcon!>!
+KeePassXC.Kdbx.Metadata.CustomIcons.set -> void
+KeePassXC.Kdbx.Metadata.DefaultUserName.get -> string!
+KeePassXC.Kdbx.Metadata.DefaultUserName.set -> void
+KeePassXC.Kdbx.Metadata.Description.get -> string!
+KeePassXC.Kdbx.Metadata.Description.set -> void
+KeePassXC.Kdbx.Metadata.HistoryMaxItems.get -> int
+KeePassXC.Kdbx.Metadata.HistoryMaxItems.set -> void
+KeePassXC.Kdbx.Metadata.HistoryMaxSize.get -> long
+KeePassXC.Kdbx.Metadata.HistoryMaxSize.set -> void
+KeePassXC.Kdbx.Metadata.Metadata() -> void
+KeePassXC.Kdbx.Metadata.Name.get -> string!
+KeePassXC.Kdbx.Metadata.Name.set -> void
+KeePassXC.Kdbx.Metadata.ProtectPassword.get -> bool
+KeePassXC.Kdbx.Metadata.ProtectPassword.set -> void
+KeePassXC.Kdbx.Metadata.RecycleBinEnabled.get -> bool
+KeePassXC.Kdbx.Metadata.RecycleBinEnabled.set -> void
+KeePassXC.Kdbx.Metadata.RecycleBinUuid.get -> System.Guid
+KeePassXC.Kdbx.Metadata.RecycleBinUuid.set -> void
+KeePassXC.Kdbx.ProtectedStreamAlgorithm
+KeePassXC.Kdbx.ProtectedStreamAlgorithm.ChaCha20 = 3 -> KeePassXC.Kdbx.ProtectedStreamAlgorithm
+KeePassXC.Kdbx.ProtectedStreamAlgorithm.Salsa20 = 2 -> KeePassXC.Kdbx.ProtectedStreamAlgorithm
+KeePassXC.Kdbx.Times
+KeePassXC.Kdbx.Times.Clone() -> KeePassXC.Kdbx.Times!
+KeePassXC.Kdbx.Times.CreationTime.get -> System.DateTime
+KeePassXC.Kdbx.Times.CreationTime.set -> void
+KeePassXC.Kdbx.Times.Expires.get -> bool
+KeePassXC.Kdbx.Times.Expires.set -> void
+KeePassXC.Kdbx.Times.ExpiryTime.get -> System.DateTime
+KeePassXC.Kdbx.Times.ExpiryTime.set -> void
+KeePassXC.Kdbx.Times.LastAccessTime.get -> System.DateTime
+KeePassXC.Kdbx.Times.LastAccessTime.set -> void
+KeePassXC.Kdbx.Times.LastModificationTime.get -> System.DateTime
+KeePassXC.Kdbx.Times.LastModificationTime.set -> void
+KeePassXC.Kdbx.Times.LocationChanged.get -> System.DateTime
+KeePassXC.Kdbx.Times.LocationChanged.set -> void
+KeePassXC.Kdbx.Times.Times() -> void
+KeePassXC.Kdbx.Times.UsageCount.get -> int
+KeePassXC.Kdbx.Times.UsageCount.set -> void
+static KeePassXC.Kdbx.KdbxDatabase.Create(string! password) -> KeePassXC.Kdbx.KdbxDatabase!
+static KeePassXC.Kdbx.KdbxDatabase.Create(string! password, KeePassXC.Kdbx.KdbxSettings? settings) -> KeePassXC.Kdbx.KdbxDatabase!
+static KeePassXC.Kdbx.KdbxDatabase.Create(string! password, string! keyFile) -> KeePassXC.Kdbx.KdbxDatabase!
+static KeePassXC.Kdbx.KdbxDatabase.Create(string! password, string! keyFile, KeePassXC.Kdbx.KdbxSettings? settings) -> KeePassXC.Kdbx.KdbxDatabase!
+static KeePassXC.Kdbx.KdbxDatabase.Open(string! path, string! password, string? keyFile = null) -> KeePassXC.Kdbx.KdbxDatabase!
+static KeePassXC.Kdbx.KdbxVersion.operator !=(KeePassXC.Kdbx.KdbxVersion? v1, KeePassXC.Kdbx.KdbxVersion? v2) -> bool
+static KeePassXC.Kdbx.KdbxVersion.operator <(KeePassXC.Kdbx.KdbxVersion? v1, KeePassXC.Kdbx.KdbxVersion? v2) -> bool
+static KeePassXC.Kdbx.KdbxVersion.operator <=(KeePassXC.Kdbx.KdbxVersion? v1, KeePassXC.Kdbx.KdbxVersion? v2) -> bool
+static KeePassXC.Kdbx.KdbxVersion.operator ==(KeePassXC.Kdbx.KdbxVersion? v1, KeePassXC.Kdbx.KdbxVersion? v2) -> bool
+static KeePassXC.Kdbx.KdbxVersion.operator >(KeePassXC.Kdbx.KdbxVersion? v1, KeePassXC.Kdbx.KdbxVersion? v2) -> bool
+static KeePassXC.Kdbx.KdbxVersion.operator >=(KeePassXC.Kdbx.KdbxVersion? v1, KeePassXC.Kdbx.KdbxVersion? v2) -> bool
+static KeePassXC.Kdbx.KeyFile.Generate(string! path, KeePassXC.Kdbx.KeyFileFormat format = KeePassXC.Kdbx.KeyFileFormat.Xml) -> void
+static KeePassXC.Kdbx.Times.Create() -> KeePassXC.Kdbx.Times!

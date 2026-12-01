@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>KeePassXC.Kdbx</PackageId>
+    <AssemblyName>KeePassXC.Kdbx</AssemblyName>
+    <RootNamespace>KeePassXC.Kdbx</RootNamespace>
+    <Title>KeePassXC Kdbx</Title>
+    <Authors>gamba69</Authors>
+    <PackageProjectUrl>https://github.com/gamba69/KeePassXC-Kdbx</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/gamba69/KeePassXC-Kdbx</RepositoryUrl>
+    <Description>Independent .NET library for reading, creating and writing KDBX password databases.</Description>
+    <PackageTags>keepass;keepassxc;kdbx;cryptography;security;nativeaot</PackageTags>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../LICENSE;../../README.md;../../UPSTREAM.md;../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <PackageReference Include="BouncyCastle.Cryptography" />
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <InternalsVisibleTo Include="KeePassXC.Kdbx.Tests" />
+  </ItemGroup>
+</Project>
