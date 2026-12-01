@@ -19,7 +19,7 @@ try {
     }
     [xml]$props = Get-Content -LiteralPath 'Directory.Build.props' -Raw
     $version = [string]$props.Project.PropertyGroup.Version
-    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+    if ($version -notmatch '^\d+\.\d+\.\d+(\.[1-9]\d*)?$') { throw 'Invalid version' }
     if ((Get-Content 'CHANGELOG.md' -Raw) -notmatch ('(?m)^## \['+[regex]::Escape($version)+'\]')) { throw 'Missing changelog entry' }
     [xml]$project = Get-Content -LiteralPath $lib -Raw
     if ($project.Project.PropertyGroup.PackageId -ne 'KeePassXC.Kdbx' -or $project.Project.PropertyGroup.AssemblyName -ne 'KeePassXC.Kdbx' -or $project.Project.PropertyGroup.RootNamespace -ne 'KeePassXC.Kdbx') { throw 'Package identity mismatch' }

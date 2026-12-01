@@ -30,3 +30,7 @@ SecurityHardeningTests checks disposable key snapshots, use-after-dispose, conte
 ## Streaming regressions
 
 `StreamingTests` exercises multi-block KDBX 3/4 round trips with AES, ChaCha20 and Twofish, compressed/uncompressed variants, tiny block boundaries, corrupted terminators, rejection before exposure of bad-HMAC data, output budgets, cancellation from progress while preserving the original file, and cancellation while queued for a KDF. Existing independent fixtures and security regressions are unchanged. Run the full build including Native AOT. Peak allocation measurements, broader failure injection and fuzzing remain separate release gates.
+
+## Admission and operation lifecycle regressions
+
+The isolated admission test collection changes global settings only outside other test collections and restores defaults. Cases cover direct KDF admission, memory rejection, concurrent memory reservations, queue overflow, cancellation, active-policy changes, recursive entry, unique operation IDs, stage totals, terminal success/failure/cancellation and observer failure after commit. Run the complete build; these targeted tests are not substitutes for the broader fuzzing, coverage, package-lock and load-test gates.

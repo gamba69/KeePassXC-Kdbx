@@ -8,7 +8,7 @@ internal static class FileFingerprint
     internal static bool SamePath(string left, string? right) => string.Equals(left, right,
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    internal static byte[] Compute(Stream stream, int maxBytes, CancellationToken ct)
+    internal static byte[] Compute(Stream stream, int maxBytes, CancellationToken ct, Action<long>? progress = null)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer = new byte[81920];
@@ -23,7 +23,9 @@ internal static class FileFingerprint
                 total += read;
                 if (total > maxBytes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX fingerprint input exceeds its size limit.");
                 hash.AppendData(buffer, 0, read);
+                progress?.Invoke(total);
             }
+            ct.ThrowIfCancellationRequested();
             return hash.GetHashAndReset();
         }
         finally { CryptographicOperations.ZeroMemory(buffer); }

@@ -50,7 +50,14 @@ public class AesKdf : IKdf
     /// <inheritdoc/>
     public byte[] Transform(byte[] rawKey) => Transform(rawKey, CancellationToken.None);
 
-    internal byte[] Transform(byte[] rawKey, CancellationToken ct)
+    /// <summary>Transforms the key with cancellable admission and computation.</summary>
+    public byte[] Transform(byte[] rawKey, CancellationToken ct)
+    {
+        using var lease = ResourceAdmission.EnterKdf(this, ct);
+        return TransformCore(rawKey, ct);
+    }
+
+    internal byte[] TransformCore(byte[] rawKey, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(rawKey);
@@ -58,7 +65,7 @@ public class AesKdf : IKdf
         using var aes = Aes.Create();
         aes.Mode = CipherMode.ECB;
         aes.Padding = PaddingMode.None;
-        aes.Key = Seed;
+        aes.Key = _seed;
 
         var left = rawKey[..16];
         var right = rawKey[16..];

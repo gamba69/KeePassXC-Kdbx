@@ -99,8 +99,22 @@ public class Argon2Kdf : IKdf
     }
 
     /// <inheritdoc/>
-    public byte[] Transform(byte[] rawKey)
+    public byte[] Transform(byte[] rawKey) => Transform(rawKey, CancellationToken.None);
+
+    /// <summary>Transforms the key with cancellable admission. An active Argon2 computation finishes before cancellation is returned.</summary>
+    public byte[] Transform(byte[] rawKey, CancellationToken ct)
     {
+        using var lease = ResourceAdmission.EnterKdf(this, ct);
+        ct.ThrowIfCancellationRequested();
+        byte[] result = TransformCore(rawKey);
+        if (!ct.IsCancellationRequested) return result;
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(result);
+        throw new OperationCanceledException(ct);
+    }
+
+    internal byte[] TransformCore(byte[] rawKey)
+    {
+        ArgumentNullException.ThrowIfNull(rawKey);
         int bcType = Type == Argon2Type.Id
             ? Argon2Parameters.Argon2id
             : Argon2Parameters.Argon2d;

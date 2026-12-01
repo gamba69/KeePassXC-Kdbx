@@ -66,6 +66,12 @@ internal static class KdbxFailure
     internal static bool TryClassify(Exception error, out KdbxErrorCode code)
     {
         if (error.Data[Marker] is KdbxErrorCode marked) { code = marked; return true; }
+        // XML readers can wrap a marked stream failure. Retain the original fixed category.
+        if (error is XmlException)
+        {
+            for (Exception? inner = error.InnerException; inner is not null; inner = inner.InnerException)
+                if (inner.Data[Marker] is KdbxErrorCode nested) { code = nested; return true; }
+        }
         switch (error)
         {
             case KdbxException: break;
@@ -73,7 +79,9 @@ internal static class KdbxFailure
                 code = KdbxErrorCode.Format; return true;
             case NotSupportedException:
                 code = KdbxErrorCode.Unsupported; return true;
-            case CryptographicException:
+            case Org.BouncyCastle.Crypto.DataLengthException:
+                code = KdbxErrorCode.Format; return true;
+            case CryptographicException or Org.BouncyCastle.Crypto.InvalidCipherTextException:
                 code = KdbxErrorCode.Authentication; return true;
         }
         code = default;

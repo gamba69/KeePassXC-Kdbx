@@ -57,6 +57,10 @@ public sealed class KdbxDatabase : IDisposable
     private bool _operationActive;
     private readonly long[] _reportedBytes = new long[7];
     private Action<KdbxOperationStage, long>? _activeProgress;
+    private Action<KdbxOperationProgress>? _activeDetailedProgress;
+    private Guid _operationId;
+    private long _operationStart;
+    [ThreadStatic] private static bool _inFileOperation;
 
     /// <summary>Optional synchronous progress callback. Counts are bytes per stage (zero for non-byte stages).
     /// Do not modify the database, dispose it or start library operations from the callback.
@@ -64,14 +68,37 @@ public sealed class KdbxDatabase : IDisposable
     /// </summary>
     public Action<KdbxOperationStage, long>? Progress { get; set; }
 
-    internal void ReportProgress(KdbxOperationStage stage, long bytes)
+    /// <summary>Optional detailed progress observer. Nonterminal observer failures abort the operation;
+    /// terminal observer failures are ignored so they cannot turn a committed save into a failure.
+    /// Callbacks run synchronously on the operation thread; do not reenter the library or mutate the model.
+    /// </summary>
+    public Action<KdbxOperationProgress>? DetailedProgress { get; set; }
+
+    internal void ReportProgress(KdbxOperationStage stage, long bytes) => ReportProgressCore(stage, bytes, null);
+
+    private void ReportProgressCore(KdbxOperationStage stage, long bytes, long? total)
     {
-        var callback = _activeProgress;
-        if (callback is null) return;
+        if (_activeProgress is null && _activeDetailedProgress is null) return;
         int index = (int)stage;
-        if (_reportedBytes[index] >= 0 && bytes - _reportedBytes[index] < 64 * 1024) return;
+        if (_reportedBytes[index] >= 0 && bytes - _reportedBytes[index] < 64 * 1024 && bytes != total) return;
+        if (_reportedBytes[index] == bytes && total is null) return;
         _reportedBytes[index] = bytes;
-        callback(stage, bytes);
+        _activeProgress?.Invoke(stage, bytes);
+        NotifyDetailed(stage, bytes, total);
+    }
+
+    private void NotifyDetailed(KdbxOperationStage stage, long bytes = 0, long? total = null,
+        KdbxErrorCode? error = null, bool terminal = false)
+    {
+        if (_activeDetailedProgress is not { } callback) return;
+        var update = new KdbxOperationProgress(_operationId, stage, bytes, total,
+            System.Diagnostics.Stopwatch.GetElapsedTime(_operationStart), error);
+        if (terminal)
+        {
+            try { callback(update); }
+            catch (Exception) { /* A terminal observer cannot change the outcome. */ }
+        }
+        else callback(update);
     }
     private static readonly object CommitGate = new();
     private volatile bool _disposed;
@@ -86,27 +113,54 @@ public sealed class KdbxDatabase : IDisposable
     internal void MarkUnsupportedContent() => HasUnsupportedContent = true;
 
     // Serialize operations on one database; callers must also avoid mutating the exposed model during I/O.
-    private void RunOperation(Action action)
+    private void RunOperation(Action action, CancellationToken ct = default)
     {
-        if (!Monitor.TryEnter(_operationGate))
+        if (_inFileOperation || !Monitor.TryEnter(_operationGate))
             throw new KdbxException(KdbxErrorCode.Conflict);
         try
         {
             EnsureActive();
             if (_operationActive) throw new KdbxException(KdbxErrorCode.Conflict);
             _operationActive = true;
+            _inFileOperation = true;
             _activeProgress = Progress;
+            _activeDetailedProgress = DetailedProgress;
+            _operationId = Guid.NewGuid();
+            _operationStart = System.Diagnostics.Stopwatch.GetTimestamp();
             Array.Fill(_reportedBytes, -1L);
             try
             {
-                try { action(); }
-                catch (Exception ex) when (KdbxFailure.TryClassify(ex, out _))
+                NotifyDetailed(KdbxOperationStage.Started);
+                ct.ThrowIfCancellationRequested();
+                NotifyDetailed(KdbxOperationStage.WaitForResources);
+                using (ResourceAdmission.EnterOperation(ct))
+                    action();
+                NotifyDetailed(KdbxOperationStage.Completed, terminal: true);
+            }
+            catch (OperationCanceledException)
+            {
+                NotifyDetailed(KdbxOperationStage.Cancelled, terminal: true);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (ex is KdbxException classified)
+                    NotifyDetailed(KdbxOperationStage.Failed, error: classified.Code, terminal: true);
+                else if (KdbxFailure.TryClassify(ex, out var code))
                 {
-                    KdbxFailure.TryClassify(ex, out var code);
+                    NotifyDetailed(KdbxOperationStage.Failed, error: code, terminal: true);
                     throw new KdbxException(code);
                 }
+                else NotifyDetailed(KdbxOperationStage.Failed, terminal: true);
+                throw;
             }
-            finally { _activeProgress = null; _operationActive = false; }
+            finally
+            {
+                _activeProgress = null;
+                _activeDetailedProgress = null;
+                _operationActive = false;
+                _inFileOperation = false;
+            }
         }
         finally { Monitor.Exit(_operationGate); }
     }
@@ -275,8 +329,10 @@ public sealed class KdbxDatabase : IDisposable
             byte[] fingerprint;
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                ReportProgress(KdbxOperationStage.VerifySource, 0);
-                fingerprint = FileFingerprint.Compute(stream, limits.MaxFileBytes, ct);
+                long sourceLength = stream.Length;
+                ReportProgressCore(KdbxOperationStage.VerifySource, 0, sourceLength);
+                fingerprint = FileFingerprint.Compute(stream, limits.MaxFileBytes, ct,
+                    bytes => ReportProgressCore(KdbxOperationStage.VerifySource, bytes, sourceLength));
                 stream.Position = 0;
                 try { new KdbxReader(this, ct).ReadFrom(stream); }
                 catch (Exception ex) when (ex is ArgumentException or OverflowException or InvalidCastException or KeyNotFoundException)
@@ -285,6 +341,7 @@ public sealed class KdbxDatabase : IDisposable
                 }
             }
             FileFingerprint.RequireMatch(path, fingerprint, limits.MaxFileBytes, ct);
+            ct.ThrowIfCancellationRequested();
             _fileFingerprint = fingerprint;
             _fingerprintPath = path;
             HasChanges = false;
@@ -340,7 +397,7 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public async Task OpenAsync(CancellationToken ct = default)
     {
-        await Task.Run(() => RunOperation(() => OpenCore(ct)), ct).ConfigureAwait(false);
+        await Task.Run(() => RunOperation(() => OpenCore(ct), ct)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -355,7 +412,7 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public async Task SaveAsync(CancellationToken ct = default)
     {
-        await Task.Run(() => RunOperation(() => SaveTo(RequirePath(), ct)), ct).ConfigureAwait(false);
+        await Task.Run(() => RunOperation(() => SaveTo(RequirePath(), ct), ct)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -369,7 +426,7 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public async Task SaveAsAsync(string path, CancellationToken ct = default)
     {
-        await Task.Run(() => RunOperation(() => SaveTo(path, ct)), ct).ConfigureAwait(false);
+        await Task.Run(() => RunOperation(() => SaveTo(path, ct), ct)).ConfigureAwait(false);
     }
 
     private string RequirePath() => FileInfo?.FullName ?? throw new InvalidOperationException("No file path set.");

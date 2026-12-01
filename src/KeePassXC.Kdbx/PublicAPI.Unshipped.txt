@@ -59,3 +59,21 @@ KeePassXC.Kdbx.KdbxOperationStage.ReadPayload = 3 -> KeePassXC.Kdbx.KdbxOperatio
 KeePassXC.Kdbx.KdbxOperationStage.WritePayload = 4 -> KeePassXC.Kdbx.KdbxOperationStage
 KeePassXC.Kdbx.KdbxOperationStage.WriteFile = 5 -> KeePassXC.Kdbx.KdbxOperationStage
 KeePassXC.Kdbx.KdbxOperationStage.Commit = 6 -> KeePassXC.Kdbx.KdbxOperationStage
+KeePassXC.Kdbx.KdbxConcurrency
+static KeePassXC.Kdbx.KdbxConcurrency.Configure(int maxOperations, int maxConcurrentKdfs, int maxKdfMemoryKib, int maxQueuedOperations) -> void
+KeePassXC.Kdbx.KdbxOperationStage.Started = 7 -> KeePassXC.Kdbx.KdbxOperationStage
+KeePassXC.Kdbx.KdbxOperationStage.WaitForResources = 8 -> KeePassXC.Kdbx.KdbxOperationStage
+KeePassXC.Kdbx.KdbxOperationStage.Completed = 9 -> KeePassXC.Kdbx.KdbxOperationStage
+KeePassXC.Kdbx.KdbxOperationStage.Cancelled = 10 -> KeePassXC.Kdbx.KdbxOperationStage
+KeePassXC.Kdbx.KdbxOperationStage.Failed = 11 -> KeePassXC.Kdbx.KdbxOperationStage
+KeePassXC.Kdbx.KdbxOperationProgress
+KeePassXC.Kdbx.KdbxOperationProgress.OperationId.get -> System.Guid
+KeePassXC.Kdbx.KdbxOperationProgress.Stage.get -> KeePassXC.Kdbx.KdbxOperationStage
+KeePassXC.Kdbx.KdbxOperationProgress.BytesProcessed.get -> long
+KeePassXC.Kdbx.KdbxOperationProgress.TotalBytes.get -> long?
+KeePassXC.Kdbx.KdbxOperationProgress.Elapsed.get -> System.TimeSpan
+KeePassXC.Kdbx.KdbxOperationProgress.ErrorCode.get -> KeePassXC.Kdbx.KdbxErrorCode?
+KeePassXC.Kdbx.KdbxDatabase.DetailedProgress.get -> System.Action<KeePassXC.Kdbx.KdbxOperationProgress!>?
+KeePassXC.Kdbx.KdbxDatabase.DetailedProgress.set -> void
+KeePassXC.Kdbx.AesKdf.Transform(byte[]! rawKey, System.Threading.CancellationToken ct) -> byte[]!
+KeePassXC.Kdbx.Argon2Kdf.Transform(byte[]! rawKey, System.Threading.CancellationToken ct) -> byte[]!

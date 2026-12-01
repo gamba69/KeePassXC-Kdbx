@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.3.1] - 2026-12-01
+
+- Add shared, configurable admission for database I/O and built-in direct KDF calls, with bounded separate waiting queues and aggregate requested Argon2 memory.
+- Add cancellable direct AES/Argon2 overloads, consistent lease ownership and rejection of recursive admission.
+- Add detailed operation IDs, elapsed time, known input size, terminal outcomes and classified errors without changing legacy progress callback stages.
+- Preserve committed save outcomes if a terminal observer throws; add cancellation checkpoints during fingerprints and XML inventory.
+- Preserve wrapped resource-limit categories and classify additional BouncyCastle data-length/cipher failures. Clear protected-stream output on cipher failure.
+- Add admission, cancellation and progress regressions; accept a nonzero fourth version component for this interim revision.
+
 ## [0.2.3] - 2026-12-01
 
 - Stream authenticated/hashed blocks, encryption, compression and XML I/O without full serialized payload copies. Bound ChaCha20 and Twofish scratch buffers.

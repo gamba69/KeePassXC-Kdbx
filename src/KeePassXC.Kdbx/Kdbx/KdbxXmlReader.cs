@@ -61,6 +61,7 @@ internal class KdbxXmlReader
         if (keePassFile.Name != "KeePassFile") throw new InvalidDataException("Invalid KDBX XML root.");
         foreach (var element in keePassFile.Descendants())
         {
+            _ct.ThrowIfCancellationRequested();
             if (!string.Equals((string?)element.Attribute("Protected"), "True", StringComparison.OrdinalIgnoreCase)) continue;
             if (element.Name != "Value" || element.Parent?.Name != "String" || element.Parent?.Parent?.Name != "Entry")
                 throw new NotSupportedException("Unsupported protected KDBX XML element.");
@@ -71,6 +72,7 @@ internal class KdbxXmlReader
             _pool = [.. _binaryPool];
             for (int i = 0; i < _pool.Count; i++)
             {
+                _ct.ThrowIfCancellationRequested();
                 ChargeBinary(_pool[i].Data.Length);
                 _presentIds.Add(i);
             }

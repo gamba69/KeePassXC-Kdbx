@@ -51,8 +51,8 @@ internal class ProtectedStream
     public byte[] Process(byte[] data)
     {
         var output = new byte[data.Length];
-        _cipher.ProcessBytes(data, 0, data.Length, output, 0);
-        return output;
+        try { _cipher.ProcessBytes(data, 0, data.Length, output, 0); return output; }
+        catch { CryptographicOperations.ZeroMemory(output); throw; }
     }
 
     private static IStreamCipher InitSalsa20(byte[] key)
