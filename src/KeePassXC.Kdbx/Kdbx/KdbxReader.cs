@@ -136,7 +136,7 @@ internal class KdbxReader
     // 0x02 = InnerRandomStreamKey
     // 0x03 = Binary  →  [flags (1)][data]  (flags bit0 = isProtected, ignored on read)
 
-    private (ProtectedStreamAlgorithm algo, byte[] key, List<(bool IsProtected, byte[] Data)> binaries) ReadInnerHeader(BinaryReader reader)
+    internal (ProtectedStreamAlgorithm algo, byte[] key, List<(bool IsProtected, byte[] Data)> binaries) ReadInnerHeader(BinaryReader reader)
     {
         ProtectedStreamAlgorithm? algo = null;
         byte[]? key = null;
@@ -160,6 +160,8 @@ internal class KdbxReader
                 {
                     if (len != 4 || algo is not null) throw new InvalidDataException("Invalid inner stream algorithm field.");
                     algo = (ProtectedStreamAlgorithm)reader.ReadUInt32();
+                    if (algo is not (ProtectedStreamAlgorithm.Salsa20 or ProtectedStreamAlgorithm.ChaCha20))
+                        throw new NotSupportedException("Unsupported inner stream algorithm.");
                 }
                 else if (id == 2)
                 {

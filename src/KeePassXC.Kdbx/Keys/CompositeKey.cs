@@ -196,12 +196,12 @@ public class CompositeKey : IDisposable
         try
         {
             using var stream = new MemoryStream(data);
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings
+            using var reader = new GuardedXmlReader(XmlReader.Create(stream, new XmlReaderSettings
             {
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null,
                 MaxCharactersInDocument = 16 * 1024 * 1024
-            });
+            }), new KdbxResourceLimits(), CancellationToken.None);
             doc = XDocument.Load(reader);
         }
         catch (XmlException)

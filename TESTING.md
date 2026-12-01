@@ -14,7 +14,7 @@ All new test data is synthetic. Tests that check upper KDF bounds validate param
 
 ## External KeePassXC verification
 
-After a successful full build, open both files under `publish/aot-smoke/fixtures/` in KeePassXC using **123**. Confirm the database name, the `Synthetic` entry, user name, synthetic password and the 3-byte attachment. Save a copy from KeePassXC and retain it as an independent future regression fixture, never as production data. Record KeePassXC version and results. Do not replace the original fixture.
+After a successful full build, open the two `synthetic-*-argon2id.kdbx` files under `publish/aot-smoke/fixtures/` in KeePassXC using **123**. Confirm the database name, the `Synthetic` entry, user name, synthetic password and the 3-byte attachment. Save a copy from KeePassXC and retain it as an independent future regression fixture, never as production data. Record KeePassXC version and results. Do not replace the original fixture.
 
 ## Pending matrix
 
@@ -34,3 +34,26 @@ SecurityHardeningTests checks disposable key snapshots, use-after-dispose, conte
 ## Admission and operation lifecycle regressions
 
 The isolated admission test collection changes global settings only outside other test collections and restores defaults. Cases cover direct KDF admission, memory rejection, concurrent memory reservations, queue overflow, cancellation, active-policy changes, recursive entry, unique operation IDs, stage totals, terminal success/failure/cancellation and observer failure after commit. Run the complete build; these targeted tests are not substitutes for the broader fuzzing, coverage, package-lock and load-test gates.
+
+
+## Quality-assurance build
+
+`build.bat` runs the default deterministic corpora; `build.bat release` raises each of nine mutation/input corpus loops from 128 to 2048 cases (18,432 loop cases in full mode, in addition to truncation and ordinary test cases). These are seeded bounded regression corpora, not coverage-guided fuzzing. Each xUnit theory row has its own TRX result. Each completed suite prints a case count and individual status lines and appends them to `artifacts/test-results/test-cases.txt`, which is cleared with the other test results at the start of a new build. The `cover` option enforces coverage thresholds independently of corpus size. Combine it with `release` to run extended corpora and stress cases with strict coverage. Internal corpus iterations are aggregated into their named test case. Repeated many-entry round trips use 100 records and two reopen/save cycles by default, or 5,000 records and five cycles in full mode. Read/parse/write failures and unexpected exceptions fail the suite; expected parser rejections are distinguished from unhandled failures. Random key files follow the existing raw-file hash convention; v2 XML key files with incorrect hashes must be rejected.
+
+`IndependentCryptoTests` uses precomputed synthetic known-answer values: AES-CBC/ECB from Python cryptography (OpenSSL-backed), ChaCha20, Salsa20 and Twofish from libgcrypt 1.11.0, Argon2d/id v1.3 from argon2-cffi/libargon2, and SHA/HMAC from Python hashlib/hmac. The ChaCha20 counter-one block is independently specified by RFC 8439 section 2.3.2. Inputs are explicit in the test methods. Expected outputs are fixed, never calculated using the library under test. The composite, derived and encryption buffer tests inspect owned arrays after disposal; they are not whole-process zeroization proofs.
+
+`QualityAssuranceTests` injects deterministic read/write stream failures, checks late commit conflicts and injected pre-commit write failures on tracked files, exercises competing operations and disposal during save, and on Windows denies replacement using a file-sharing lock. On other platforms the replacement case tests the portable no-overwrite rule instead. Cleanup failure injection, physical disk-full/power-loss behavior and cross-process race testing are not fully simulated by these cases.
+
+Coverlet emits separate unit/integration Cobertura files. VSTest may also retain identical attachment copies; the build selects one logical report per suite by SHA-256, rejects missing or conflicting reports, and exercises the selector with synthetic regression fixtures. The file count alone is not a validity criterion; `coverage-summary.json` unions line hits by file/line, and reports branch rates separately per suite. Targets: library 85%, cryptography/security 95%, KDBX parsers/keys/file I/O 90%, public API core 85%. These are targets, not achieved percentages; use `build.bat cover` for a failing threshold gate. Missing/empty coverage is an error in all modes. The public API core group is a source-module approximation, not member-level public API coverage.
+
+The Native AOT executable exercises the current implementation's KDBX 3/4 cipher and compression combinations, Argon2d/id, key-file credentials and async open/save, wrong password and a damaged authenticated terminator. Every completed check has its own `[PASS]` line. External interoperability of those combinations is not established by internal round trips. Package-consumer tests restore into a clean isolated cache, confirm the local package SHA-256 and rerun the public API suite without a project reference. The explicit `NuGet.Consumer.config` maps `KeePassXC.Kdbx` exclusively to the repository-local `dist` feed and dependencies to nuget.org; the advisory source remains nuget.org. The consumer lock is generated in `artifacts/consumer-validation` and verified in locked mode during the same build, not committed. Portable and AOT locks remain persistent and should be reviewed and committed.
+
+No execution results are embedded in this revision. Retain actual TRX, Cobertura, CSV and dependency JSON reports from the development machine. Review generated lock files and dependency licenses before publication. A successful audit/restore does not certify the cryptographic dependency's source code.
+
+### Uncovered line diagnostics
+
+Every coverage run writes `artifacts/test-results/coverage-uncovered.csv`, including a strict coverage failure. It contains the source-relative path and line number of every executable line not hit by either the unit or integration suite. Use it to target missing behavior without lowering coverage thresholds or adding exclusions.
+
+### Coverage reserve regressions
+
+`CoverageReserveTests` adds boundary and failure-contract checks for each validated resource policy field, model binary/depth/node limits, XML vocabulary and cancellation, stream adapters, block indices and terminator reservations, external KDF output ownership and cleanup, save-time KDF limits, missing destination directories, and cancellation at commit. All cases run in the standard suite and use synthetic data. Actual coverage headroom must be established by running `build.bat release cover`; no thresholds or exclusions are changed.

@@ -137,8 +137,7 @@ internal class KdbxHeader : IHeader
             if (length > 4 * 1024 * 1024 || total > 16 * 1024 * 1024)
                 throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX outer header exceeds the supported size limit.");
             if (!fields.Add(fieldId)) throw new InvalidDataException("Duplicate KDBX header field.");
-            byte[] data = reader.ReadBytes((int)length);
-            if (data.Length != length) throw new EndOfStreamException("Truncated KDBX header field.");
+            byte[] data = BoundedInput.ReadExactly(reader, (int)length, 4 * 1024 * 1024);
 
             int expected = fieldId switch
             {

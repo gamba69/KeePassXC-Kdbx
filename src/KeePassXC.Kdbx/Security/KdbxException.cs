@@ -75,7 +75,7 @@ internal static class KdbxFailure
         switch (error)
         {
             case KdbxException: break;
-            case EndOfStreamException or InvalidDataException or FormatException or XmlException:
+            case EndOfStreamException or InvalidDataException or FormatException or XmlException or System.Text.DecoderFallbackException:
                 code = KdbxErrorCode.Format; return true;
             case NotSupportedException:
                 code = KdbxErrorCode.Unsupported; return true;

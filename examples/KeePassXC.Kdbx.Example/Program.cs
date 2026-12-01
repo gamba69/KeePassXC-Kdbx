@@ -6,24 +6,78 @@ if (RuntimeFeature.IsDynamicCodeSupported)
     throw new InvalidOperationException("Expected a Native AOT executable.");
 var output = Path.GetFullPath(args.Length == 1 ? args[0] : "fixtures");
 Directory.CreateDirectory(output);
+
 foreach (var cipher in new[] { CipherAlgorithm.Aes256Cbc, CipherAlgorithm.ChaCha20 })
 {
-    string path = Path.Combine(output, $"synthetic-{cipher}-argon2id.kdbx");
-    var settings = new KdbxSettings { Cipher = cipher, Kdf = new Argon2Kdf(RandomNumberGenerator.GetBytes(32), 2, 64 * 1024, 3) };
+    await RoundTrip($"synthetic-{cipher}-argon2id", new KdbxSettings
+    {
+        Cipher = cipher, Kdf = new Argon2Kdf(RandomNumberGenerator.GetBytes(32), 2, 64 * 1024, 3)
+    });
+}
+foreach (var format in new[] { KdbxFormat.Kdbx3, KdbxFormat.Kdbx4 })
+foreach (var cipher in new[] { CipherAlgorithm.Aes128Cbc, CipherAlgorithm.Aes256Cbc, CipherAlgorithm.ChaCha20, CipherAlgorithm.Twofish256Cbc })
+foreach (bool compressed in new[] { false, true })
+{
+    await RoundTrip($"qa-{format}-{cipher}-{compressed}", new KdbxSettings
+    {
+        Format = format, Cipher = cipher, IsCompressed = compressed,
+        InnerStreamAlgorithm = format == KdbxFormat.Kdbx3 ? ProtectedStreamAlgorithm.Salsa20 : ProtectedStreamAlgorithm.ChaCha20,
+        Kdf = new AesKdf(new byte[32], 100)
+    });
+}
+await RoundTrip("qa-argon2d", new KdbxSettings
+{
+    Kdf = new Argon2Kdf(new byte[32], 2, 1024, 2, Argon2Type.D)
+});
+string keyFile = Path.Combine(output, "qa.keyx");
+KeyFile.Generate(keyFile);
+await RoundTrip("qa-keyfile", new KdbxSettings { Kdf = new AesKdf(new byte[32], 100) }, keyFile);
+
+string source = Path.Combine(output, "qa-argon2d.kdbx");
+try
+{
+    using var wrong = KdbxDatabase.Open(source, "wrong-password");
+    throw new InvalidOperationException("Wrong password accepted.");
+}
+catch (KdbxException ex) when (ex.Code == KdbxErrorCode.Authentication)
+{
+    Console.WriteLine("[PASS] Native AOT rejects incorrect credentials");
+}
+string corrupt = Path.Combine(output, "qa-corrupt.kdbx");
+byte[] damaged = File.ReadAllBytes(source);
+damaged[^36] ^= 1; // first byte of the authenticated empty-block tag
+File.WriteAllBytes(corrupt, damaged);
+try
+{
+    using var invalid = KdbxDatabase.Open(corrupt, "123");
+    throw new InvalidOperationException("Corrupted terminator accepted.");
+}
+catch (KdbxException ex) when (ex.Code == KdbxErrorCode.Integrity)
+{
+    Console.WriteLine("[PASS] Native AOT rejects corrupted authenticated terminator");
+}
+finally { File.Delete(corrupt); }
+Console.WriteLine("[INFO] Synthetic fixtures use password 123; qa-keyfile also requires qa.keyx. External interoperability is a separate test.");
+
+async Task RoundTrip(string name, KdbxSettings settings, string? keyFilePath = null)
+{
+    string path = Path.Combine(output, name + ".kdbx");
     Guid uuid;
-    using (var db = KdbxDatabase.Create("123", settings))
+    using (var db = keyFilePath is null ? KdbxDatabase.Create("123", settings) : KdbxDatabase.Create("123", keyFilePath, settings))
     {
         db.Metadata.Name = "Synthetic Native AOT fixture";
         var entry = new Entry { Title = "Synthetic", UserName = "fixture", Password = "synthetic-only", Notes = "No real credentials" };
         uuid = entry.Uuid;
         entry.Binaries.Add(new EntryBinary { Name = "demo.bin", Data = [0, 1, 255] });
         db.RootGroup.AddEntry(entry);
-        db.SaveAs(path);
+        await db.SaveAsAsync(path);
     }
-    using var reopened = KdbxDatabase.Open(path, "123");
+    using var reopened = keyFilePath is null ? new KdbxDatabase(path, "123") : new KdbxDatabase(path, "123", keyFilePath);
+    await reopened.OpenAsync();
     var result = reopened.RootGroup.Entries.Single();
-    if (result.Uuid != uuid || result.Password != "synthetic-only" || !result.Binaries.Single().Data.SequenceEqual(new byte[] { 0, 1, 255 }))
-        throw new InvalidOperationException("Native AOT round trip mismatch.");
-    Console.WriteLine($"[PASS] {cipher} / {Path.GetFileName(path)}");
+    if (reopened.Settings.Format != settings.Format || reopened.Settings.Cipher != settings.Cipher || reopened.Settings.IsCompressed != settings.IsCompressed ||
+        result.Uuid != uuid || result.Password != "synthetic-only" || result.UserName != "fixture" || result.Title != "Synthetic" ||
+        !result.Binaries.Single().Data.SequenceEqual(new byte[] { 0, 1, 255 }))
+        throw new InvalidOperationException("Native AOT round trip mismatch: " + name);
+    Console.WriteLine($"[PASS] Native AOT async round trip: {name}");
 }
-Console.WriteLine("[INFO] Synthetic fixtures can be opened in KeePassXC with password 123.");

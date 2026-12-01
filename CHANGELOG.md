@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.2.10] - 2026-12-01
+
+- Add reserve coverage regressions for resource policies, model validation, XML loss detection, stream budgets, external KDF ownership, and failed or cancelled saves.
+- Keep coverage thresholds and production behavior unchanged.
+
+## [0.2.9] - 2026-12-01
+
+- Extend negative and boundary tests for cipher streams, fingerprints, XML loss guards, resource budgets, admission and error classification.
+- Export the exact uncovered source lines from merged unit and integration coverage, even when strict coverage enforcement fails. Coverage targets are unchanged.
+
+## [0.2.8] - 2026-12-01
+
+- Simplify the build interface to two independent, combinable options: release and cover. Running without arguments retains the standard build.
+- Always run Native AOT and package validation; retain deliberate lock regeneration as a maintenance-only PowerShell option.
+
+## [0.2.7] - 2026-12-01
+
+- Expose named Windows build modes: quick (default), release (extended QA), cover (extended QA and strict coverage), locks, validate and noaot; support help and optional nopause without leading switches.
+- Keep one console line per actual TRX result, print each suite case count, and retain individual results in a combined text report.
+
+## [0.2.6] - 2026-12-01
+
+- Use an explicit NuGet consumer configuration rather than repeated command-line source arguments to avoid malformed local paths for the HTTPS feed during Windows restore.
+- Restrict KeePassXC.Kdbx to the local build feed and all other packages to nuget.org using package source mapping; keep advisory checks and exact package SHA-256 validation enabled.
+- Clarify that the isolated consumer lock is temporary and is validated within the current build, unlike the committed portable and AOT locks.
+
+## [0.2.5] - 2026-12-01
+
+- Select one logical Cobertura report per test suite, deduplicating byte-identical VSTest attachment copies by SHA-256. Reject missing or distinct ambiguous reports and keep strict coverage targets unchanged.
+- Add coverage selector regression checks for single reports, duplicate attachments, ambiguous reports, and missing or empty suites.
+
+## [0.2.4] - 2026-12-01
+
+- Add per-case VSTest TRX reporting with explicit pass, fail and skip outcomes, duration, and consistent result counters; reject incomplete reports.
+- Collect and merge library line coverage from unit/integration suites, report module targets and suite branch coverage, and support strict coverage enforcement.
+- Add independent AES/ChaCha20/Twofish/Salsa20, Argon2d/id, key composition, SHA/HMAC vectors; deterministic outer/inner header, variant dictionary, block, XML and key-file corpora.
+- Add faulting stream tests, commit conflicts, Windows replacement failures, repeated large-file round trips and measured CSV reports. Bound key-file XML complexity and classify invalid UTF-8 in variant dictionaries.
+- Initialize and validate separate portable/AOT dependency locks, inventory package license/provenance metadata, repeat a deterministic DLL build in full mode and verify the actual packed NuGet through an isolated consumer restore.
+- Extend Native AOT smoke to the supported cipher/format/compression matrix, Argon2 variants, key files, async I/O and negative authentication/integrity cases.
+- Keep performance and coverage measurements as build outputs rather than unverified claims. Full external KDBX compatibility and independent security review remain release gates.
+
 ## [0.2.3.1] - 2026-12-01
 
 - Add shared, configurable admission for database I/O and built-in direct KDF calls, with bounded separate waiting queues and aggregate requested Argon2 memory.

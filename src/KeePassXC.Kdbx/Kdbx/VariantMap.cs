@@ -41,7 +41,7 @@ internal class VariantMap
                 0x08 => val[0] != 0,                                   // Bool
                 0x0C => BinaryPrimitives.ReadInt32LittleEndian(val),   // Int32
                 0x0D => BinaryPrimitives.ReadInt64LittleEndian(val),   // Int64
-                0x18 => Encoding.UTF8.GetString(val),                  // String
+                0x18 => new UTF8Encoding(false, true).GetString(val),                  // String
                 0x42 => val,                                           // ByteArray
                 _ => throw new NotSupportedException($"Unknown variant map type: 0x{type:X2}")
             };

@@ -2,13 +2,17 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>14.0</LangVersion>
-    <Version>0.2.3.1</Version>
+    <Version>0.2.10</Version>
     <InformationalVersion>$(Version)</InformationalVersion>
     <Authors>gamba69</Authors>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Deterministic>true</Deterministic>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Runtime-specific AOT and package-consumer graphs have independent locks. -->
+    <NuGetLockFilePath Condition="'$(PublishAot)' == 'true'">$(MSBuildProjectDirectory)/packages.aot.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(TestPackageVersion)' != ''">$(MSBuildProjectDirectory)/packages.consumer.lock.json</NuGetLockFilePath>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <NuGetAuditLevel>low</NuGetAuditLevel>
