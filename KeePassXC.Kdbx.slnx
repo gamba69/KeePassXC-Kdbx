@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KeePassXC.Kdbx/KeePassXC.Kdbx.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KeePassXC.Kdbx.Tests/KeePassXC.Kdbx.Tests.csproj" />
+    <Project Path="tests/KeePassXC.Kdbx.IntegrationTests/KeePassXC.Kdbx.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/examples/">
+    <Project Path="examples/KeePassXC.Kdbx.Example/KeePassXC.Kdbx.Example.csproj" />
+  </Folder>
+</Solution>

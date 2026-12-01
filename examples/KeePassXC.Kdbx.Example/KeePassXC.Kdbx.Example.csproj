@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>KeePassXC.Kdbx.Example</AssemblyName>
+    <RootNamespace>KeePassXC.Kdbx.Example</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/KeePassXC.Kdbx/KeePassXC.Kdbx.csproj" />
+  </ItemGroup>
+</Project>

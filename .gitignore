@@ -1,0 +1,15 @@
+.vs/
+.idea/
+**/bin/
+**/obj/
+artifacts/
+publish/
+dist/
+TestResults/
+*.user
+*.suo
+*.patch
+*.zip
+*.kdbx
+!tests/KeePassXC.Kdbx.Tests/rsc/*.kdbx
+*.keyx
