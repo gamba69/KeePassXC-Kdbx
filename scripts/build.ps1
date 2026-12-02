@@ -62,7 +62,7 @@ try {
     }
     Write-Host '[PASS] Source audit'
     # A failed build cannot leave an earlier successful package in dist.
-    foreach ($dir in @('dist','publish/aot-smoke','publish/compatibility-tester','artifacts/test-results','artifacts/bin','artifacts/obj','artifacts/compatibility-tester','artifacts/compatibility-smoke','artifacts/library-distribution')) {
+    foreach ($dir in @('dist','publish/aot-smoke','publish/compatibility-tester','artifacts/test-results','artifacts/bin','artifacts/obj','artifacts/compatibility-tester','artifacts/compatibility-smoke','artifacts/compatibility-tester-symbols','artifacts/library-distribution')) {
         if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
@@ -126,14 +126,20 @@ try {
     $consumerTestArgs = @('test',$integration,'-c','Release','--no-build','--no-restore','--logger','trx;LogFileName=results.trx','--logger','console;verbosity=detailed','--results-directory',$consumerResults,'--tl:off') + $consumerProps
     Invoke-LiveTestSuite $consumerTestArgs (Join-Path $consumerResults 'results.trx') 'NuGet package consumer tests' (Join-Path $results 'test-cases.txt')
     # Separate runtime graph and intermediate output: GUI dependencies must never enter the library package or portable locks.
-    $testerProps = @('-p:CompatibilityTesterBuild=true', "-p:ArtifactsPath=$(Join-Path $root 'artifacts/compatibility-tester')")
-    $testerLocks = @(@($lib,$tester) | ForEach-Object { Join-Path (Split-Path -Parent $_) 'packages.tester.lock.json' })
-    Restore-Locked 'Compatibility Tester win-x64' (@('restore',$tester,'-r','win-x64','-p:SelfContained=true','--nologo') + $testerProps) $testerLocks
+    $testerProps = @('-p:CompatibilityTesterBuild=true','-p:PublishAot=true', "-p:ArtifactsPath=$(Join-Path $root 'artifacts/compatibility-tester')")
+    $testerLocks = @(@($lib,$tester) | ForEach-Object { Join-Path (Split-Path -Parent $_) 'packages.tester.aot.lock.json' })
+    Restore-Locked 'Compatibility Tester Native AOT win-x64' (@('restore',$tester,'-r','win-x64','-p:SelfContained=true','--nologo') + $testerProps) $testerLocks
     & (Join-Path $PSScriptRoot 'dependency-report.ps1') -Results $results -Graph 'compatibility-tester' -Locks $testerLocks
     $testerOutput = Join-Path $root 'publish/compatibility-tester'
-    Run 'Publish Compatibility Tester (portable)' 'dotnet' (@('publish',$tester,'-c','Release','-r','win-x64','--self-contained','true','--no-restore','-o',$testerOutput,'--nologo') + $testerProps)
+    Run 'Publish Compatibility Tester (Native AOT)' 'dotnet' (@('publish',$tester,'-c','Release','-r','win-x64','--self-contained','true','--no-restore','-p:IlcTreatWarningsAsErrors=true','-p:TrimmerSingleWarn=false','-o',$testerOutput,'--nologo') + $testerProps)
     $testerExe = Join-Path $testerOutput 'KeePassXC.Kdbx.CompatibilityTester.exe'
     if (-not (Test-Path -LiteralPath $testerExe -PathType Leaf)) { throw 'Compatibility Tester executable missing' }
+    # Verify the actual publish output, not merely MSBuild properties.
+    & (Join-Path $PSScriptRoot 'verify-tester-aot.ps1') -Directory $testerOutput -Executable $testerExe
+    # Retain debugger symbols locally, not in the user-facing archive.
+    foreach ($symbol in Get-ChildItem -LiteralPath $testerOutput -File -Filter '*.pdb') {
+        Move-Item -LiteralPath $symbol.FullName -Destination (Join-Path $root 'artifacts/compatibility-tester-symbols')
+    }
     $smokeFolder = Join-Path $root 'artifacts/compatibility-smoke'
     # GUI-subsystem executables do not reliably block an interactive PowerShell invocation.
     Write-Host '[STEP] Compatibility Tester non-interactive self-test' -ForegroundColor Cyan
@@ -155,6 +161,12 @@ try {
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $tester) 'README.md') -Destination $testerOutput
     Copy-Item -LiteralPath (Join-Path $results 'dependencies-compatibility-tester.json') -Destination $testerOutput
     & (Join-Path $PSScriptRoot 'copy-tester-notices.ps1') -Inventory (Join-Path $results 'dependencies-compatibility-tester.json') -Destination $testerOutput
+    # Keep every package notice but avoid dozens of loose license files in the portable folder.
+    $noticeDirectory = Join-Path $testerOutput 'package-notices'
+    $noticeArchive = Join-Path $testerOutput 'package-notices.zip'
+    Compress-Archive -LiteralPath $noticeDirectory -DestinationPath $noticeArchive -CompressionLevel Optimal
+    if (-not (Test-Path -LiteralPath $noticeArchive -PathType Leaf)) { throw 'Package notices archive missing' }
+    Remove-Item -LiteralPath $noticeDirectory -Recurse -Force
     Write-Host '[STEP] Package Compatibility Tester archive' -ForegroundColor Cyan
     $testerZip = Join-Path $root "dist/KeePassXC-Kdbx-CompatibilityTester-$version-win-x64.zip"
     Compress-Archive -Path (Join-Path $testerOutput '*') -DestinationPath $testerZip -CompressionLevel Optimal

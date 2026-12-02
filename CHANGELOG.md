@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.5.5] - 2026-12-02
+
+- Check external CLR requirements without launching executables, preserve publisher runtime configuration, and run one synthetic read preflight per CLI before the matrix. Missing runtimes skip dependent cases; startup failures and timeouts stop further invocations of that tool.
+- Report preflight status separately, allow unaffected checks to continue, and guard manual GUI launches. Add runtime-decision and tool-gate self-tests.
+
+## [0.3.5.4] - 2026-12-02
+
+- Split Compatibility Tester into Environment, Automated, Manual and Report tabs with individual scenario controls, live result filtering, failed-case retry and remembered window geometry.
+- Download official stable portable KeePassXC, KeePass 2 and matching KPScript on demand, verify published SHA-256, cache immutable archives and extract fresh session copies with separate configurations. Support exact release selection and offline reuse.
+- Record release versions, URLs, digests and OS in reports and export an environment lock; restore a recorded lock only after reconciling it with official manifests. Add offline archive and checksum parser self-tests.
+- Keep Native AOT distribution and the library API/dependency graph unchanged. Hardware remains opt-in; browser integration requires a disposable OS profile.
+
+## [0.3.5.3] - 2026-12-02
+
+- Correct the packaged external fixture password and run the same fixture checks during the Native AOT self-test.
+- Exercise KDBX 4.1-specific group tags and QualityCheck in external round trips; require 4.1 retention and distinguish Argon2d from Argon2id in reports.
+- Query KeePassXC CLI version when executable version metadata is absent.
+
+## [0.3.5.2] - 2026-12-02
+
+- Publish the Compatibility Tester as Windows x64 Native AOT in both build modes; keep only native executable dependencies, fixtures and documentation in the distribution.
+- Use source-generated JSON report metadata; disable unsupported built-in COM interop for Avalonia 11 and verify the packaged runtime has no dynamic code support.
+- Use an independent AOT tester lock graph, inspect PE headers to reject managed binaries and exclude debug symbols from the portable archive. Consolidate package notices without discarding them.
+
 ## [0.3.5.1] - 2026-12-02
 
 - Fix Compatibility Tester notice packaging on Windows PowerShell 5.1 by enumerating the deserialized inventory directly and validating scalar package identifiers.

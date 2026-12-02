@@ -13,14 +13,15 @@ internal static class ExternalTool
         IEnumerable<string> arguments, string input, CancellationToken cancellationToken, int timeoutSeconds = 45)
     {
         if (!Path.IsPathFullyQualified(executable) || !File.Exists(executable))
-            throw new InvalidOperationException("Select an installed executable first.");
+            throw new ExternalToolUnavailableException("External executable not available.");
         var info = new ProcessStartInfo(executable)
         {
             WorkingDirectory = workingDirectory, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
+        PortableEnvironment.ConfigureProcess(info, workingDirectory);
         foreach (string argument in arguments) info.ArgumentList.Add(argument);
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("Process could not start.");
+        using var process = Start(info);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
@@ -35,11 +36,15 @@ internal static class ExternalTool
             catch (IOException) { /* Some commands never read standard input. */ }
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
             await stderr.ConfigureAwait(false);
-            return new(process.ExitCode, await stdout.ConfigureAwait(false));
+            string output = await stdout.ConfigureAwait(false);
+            // Windows loader failures are infrastructure failures, not KDBX assertions.
+            if (unchecked((uint)process.ExitCode) is 0x80131700 or 0xC0000135 or 0xC000007B or 0xC0000142 or 0xC0000139)
+                throw new ExternalToolUnavailableException($"External runtime/loader failure (0x{unchecked((uint)process.ExitCode):X8}).");
+            return new(process.ExitCode, output);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new TimeoutException("External tool exceeded its time limit.");
+            throw new ExternalToolUnavailableException("External tool exceeded its time limit; remaining cases for this tool were stopped.");
         }
         finally
         {
@@ -50,6 +55,13 @@ internal static class ExternalTool
                 await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             }
         }
+    }
+
+    private static Process Start(ProcessStartInfo info)
+    {
+        try { return Process.Start(info) ?? throw new ExternalToolUnavailableException("External process could not start."); }
+        catch (System.ComponentModel.Win32Exception ex)
+        { throw new ExternalToolUnavailableException($"External process could not start (Windows error {ex.NativeErrorCode})."); }
     }
 
     internal static string Detect(string name, params string[] relativePaths)
@@ -78,7 +90,27 @@ internal static class ExternalTool
     {
         if (!File.Exists(path)) return "Not installed";
         var info = FileVersionInfo.GetVersionInfo(path);
-        return info.ProductVersion ?? info.FileVersion ?? "Version unavailable";
+        if (!string.IsNullOrWhiteSpace(info.ProductVersion)) return info.ProductVersion;
+        if (!string.IsNullOrWhiteSpace(info.FileVersion)) return info.FileVersion;
+        return "Version unavailable";
+    }
+
+    internal static string KeePassXcVersion(string path, string folder)
+    {
+        string metadata = Version(path);
+        if (metadata != "Version unavailable") return metadata;
+        try
+        {
+            var result = Run(path, folder, ["--version"], "", CancellationToken.None, 5).GetAwaiter().GetResult();
+            string value = result.Output.Trim();
+            // Do not copy arbitrary external output into the report.
+            if (result.ExitCode == 0 && value.Length <= 64 &&
+                value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+') &&
+                System.Version.TryParse(value.Split('-', '+')[0], out _))
+                return value;
+        }
+        catch (Exception) { /* Version detection is optional; never log process output. */ }
+        return metadata;
     }
 }
 

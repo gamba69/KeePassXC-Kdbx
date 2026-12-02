@@ -4,8 +4,14 @@
     <IsPackable>false</IsPackable>
     <AssemblyName>KeePassXC.Kdbx.CompatibilityTester</AssemblyName>
     <RootNamespace>KeePassXC.Kdbx.CompatibilityTester</RootNamespace>
-    <PublishTrimmed>false</PublishTrimmed>
-    <PublishSingleFile>false</PublishSingleFile>
+    <PublishAot>true</PublishAot>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- Avalonia 11 uses managed COM for accessibility; it is not supported by Native AOT. -->
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/KeePassXC.Kdbx/KeePassXC.Kdbx.csproj" />
