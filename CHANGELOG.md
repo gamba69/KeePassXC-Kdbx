@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.3.2] - 2026-12-02
+
+- Preserve mixed group/entry order in read, write, clone and reorder operations. Track move timestamps and prevent destructive cross-database moves.
+- Add inherited search/auto-type policy accessors, recycle-bin restoration, and history restoration with count and estimated-byte retention.
+- Preserve absent timestamp fields, extend maintenance days to UInt32, honor standard-field protection defaults, normalize inline binary values and validate scalar domains/live identifiers before saving.
+- Update the schema inventory and add targeted model regression tests; the opaque extension and independent interoperability gates remain open.
+
+## [0.3.1] - 2026-12-02
+
+- Expand typed XML metadata, custom data, group and entry properties, memory-protection flags, deletion tombstones and 64-bit usage counters; extend version preflight and loss guards.
+- Traverse the XML document, groups, entries and history with a guarded forward reader and emit them with XmlWriter without a full XDocument. Bounded local fragments remain for scalar/metadata mapping.
+- Default to full strict builds; retain only the quick option. Show live test outcomes, counts and timings while preserving authoritative TRX verification and slowest-case reports.
+- Add regression tests for version restrictions, metadata round trips, protected history order and permanent deletion.
+
+## [0.3.0] - 2026-12-01
+
+- Centralize exact KDBX 3.1, 4.0 and 4.1 write policy, version selection and feature preflight; preserve the source minor version by default.
+- Add checked conversions for the represented model; refuse unknown content and known lossy conversions.
+- Generate and verify legacy encrypted HeaderHash, preserve header comments and public custom dictionaries, and support Argon2 wire versions 1.0 and 1.3.
+- Add version matrix tests, conversion and tamper regressions, independent Argon2 v1.0 vectors, exact-version package consumer and Native AOT scenarios.
+- Add COMPLIANCE.md as a live inventory of supported and pending binary/XML features; retain the existing security and coverage gates.
+
 ## [0.2.10] - 2026-12-01
 
 - Add reserve coverage regressions for resource policies, model validation, XML loss detection, stream budgets, external KDF ownership, and failed or cancelled saves.

@@ -203,7 +203,7 @@ public sealed class SecurityHardeningTests : IDisposable
     [InlineData("<KeePassFile><Meta><CustomData><Item/></CustomData></Meta><Root><Group/></Root></KeePassFile>")]
     [InlineData("<KeePassFile><Root><Group><Entry><String><Key>Title</Key><Value future='x'>t</Value></String></Entry></Group></Root></KeePassFile>")]
     [InlineData("<KeePassFile><Root><Group><Name>a</Name><Name>b</Name></Group></Root></KeePassFile>")]
-    [InlineData("<KeePassFile><Root><Group><Group/><Entry/></Group></Root></KeePassFile>")]
+    [InlineData("<KeePassFile><Root><Group><Group/><Entry/><Future/></Group></Root></KeePassFile>")]
     [InlineData("<KeePassFile><Root><Group/><DeletedObjects><DeletedObject/></DeletedObjects></Root></KeePassFile>")]
     public void UnsupportedXmlPreventsSaving(string xml)
     {

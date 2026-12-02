@@ -29,6 +29,11 @@ await RoundTrip("qa-argon2d", new KdbxSettings
 {
     Kdf = new Argon2Kdf(new byte[32], 2, 1024, 2, Argon2Type.D)
 });
+await RoundTrip("qa-explicit-4.0-argon2d-v10", new KdbxSettings
+{
+    SaveVersionMode = KdbxSaveVersionMode.Explicit, TargetVersion = new KdbxVersion(4, 0),
+    Kdf = new Argon2Kdf(new byte[32], 1, 32, 2, Argon2Type.D, 0x10, new KdbxResourceLimits())
+});
 string keyFile = Path.Combine(output, "qa.keyx");
 KeyFile.Generate(keyFile);
 await RoundTrip("qa-keyfile", new KdbxSettings { Kdf = new AesKdf(new byte[32], 100) }, keyFile);
@@ -63,6 +68,7 @@ async Task RoundTrip(string name, KdbxSettings settings, string? keyFilePath = n
 {
     string path = Path.Combine(output, name + ".kdbx");
     Guid uuid;
+    KdbxVersion version;
     using (var db = keyFilePath is null ? KdbxDatabase.Create("123", settings) : KdbxDatabase.Create("123", keyFilePath, settings))
     {
         db.Metadata.Name = "Synthetic Native AOT fixture";
@@ -71,11 +77,12 @@ async Task RoundTrip(string name, KdbxSettings settings, string? keyFilePath = n
         entry.Binaries.Add(new EntryBinary { Name = "demo.bin", Data = [0, 1, 255] });
         db.RootGroup.AddEntry(entry);
         await db.SaveAsAsync(path);
+        version = db.Version;
     }
     using var reopened = keyFilePath is null ? new KdbxDatabase(path, "123") : new KdbxDatabase(path, "123", keyFilePath);
     await reopened.OpenAsync();
     var result = reopened.RootGroup.Entries.Single();
-    if (reopened.Settings.Format != settings.Format || reopened.Settings.Cipher != settings.Cipher || reopened.Settings.IsCompressed != settings.IsCompressed ||
+    if (reopened.Version != version || reopened.Settings.Format != settings.Format || reopened.Settings.Cipher != settings.Cipher || reopened.Settings.IsCompressed != settings.IsCompressed ||
         result.Uuid != uuid || result.Password != "synthetic-only" || result.UserName != "fixture" || result.Title != "Synthetic" ||
         !result.Binaries.Single().Data.SequenceEqual(new byte[] { 0, 1, 255 }))
         throw new InvalidOperationException("Native AOT round trip mismatch: " + name);

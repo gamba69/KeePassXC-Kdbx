@@ -26,7 +26,7 @@ build.bat
 
 One command performs source validation, restore with direct/transitive NuGet advisory audit, Release compilation, inherited unit tests and regression tests, public API integration tests, Native AOT publish and execution, NuGet pack and package identity/license verification. It stops on the first failure. No publishing or Git operations occur. Each test case (including each theory row) is printed from its TRX outcome as `[PASS]`, `[FAIL]` or `[SKIP]`, with its name and duration, immediately after its suite finishes. The test runner exit status and summary are validated; an absent/inconsistent report fails the build.
 
-Use `build.bat release` for the extended deterministic mutation corpus, 1/16/64 MiB attachment stress cases within configured format limits, and portable DLL reproducibility comparison. `build.bat cover` runs the standard build with strict line-coverage thresholds. `build.bat release cover` combines extended tests and strict coverage in a single build; option order does not matter. The normal build reports below-target modules as warnings until an actual baseline is reviewed. Reports are written under `artifacts/test-results/` (TRX, Cobertura, coverage summary, dependency inventory and performance CSV). `test-cases.txt` contains the per-case console results from all three xUnit suites completed so far, including failures. The first restore creates portable and Windows AOT `packages*.lock.json` files; review and commit the source-tree lock files before a release. Subsequent restores are locked. For deliberate dependency updates only, maintainers may run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -UpdateLocks`. This is not a normal build mode. The isolated package consumer lock is a generated artifact, not a source file. No publication is performed.
+`build.bat` defaults to extended deterministic mutation and stress tests, reproducibility comparison and strict line-coverage gates. Use `build.bat quick` for shorter corpora and non-failing coverage thresholds; all ordinary tests, dependency audit, Native AOT and package-consumer validation still run. The mode and individual test results are shown during execution. Reports are written under `artifacts/test-results/` (TRX, Cobertura, coverage summary, dependency inventory and performance CSV). `test-cases.txt` contains the per-case console results from all three xUnit suites completed so far, including failures. The first restore creates portable and Windows AOT `packages*.lock.json` files; review and commit the source-tree lock files before a release. Subsequent restores are locked. For deliberate dependency updates only, maintainers may run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -UpdateLocks`. This is not a normal build mode. The isolated package consumer lock is a generated artifact, not a source file. No publication is performed.
 
 Outputs: `dist/KeePassXC.Kdbx.<version>.nupkg`, symbols, SHA-256 sidecar, test results under `artifacts/test-results/`, and AOT executable plus synthetic fixtures under `publish/aot-smoke/`. The version is defined only in `Directory.Build.props`.
 
@@ -60,7 +60,7 @@ database.Open();
 
 The default KDF limits retain the initial compatibility budget. Increase limits only for a trusted database; raising them can expose the host to excessive resource use. See [SECURITY.md](SECURITY.md) for exact defaults and remaining limitations. Public KDF constructors also accept an explicit policy. Instances are not thread-safe; do not change the model or policy during an operation.
 
-`Save` and `SaveAs` write an encrypted temporary file in the destination directory and replace the existing file only after successful serialization and flushing. The filesystem must support atomic replacement. A new path becomes associated with the instance only after success. This is not a substitute for a backup or multi-process synchronization. KDBX 3.x/4.x format fidelity is still under development.
+`Save` and `SaveAs` write an encrypted temporary file in the destination directory and replace the existing file only after successful serialization and flushing. The filesystem must support atomic replacement. A new path becomes associated with the instance only after success. This is not a substitute for a backup or multi-process synchronization. KDBX 3.1, 4.0 and 4.1 are eligible for output; complete format fidelity is still under development.
 
 ## Supported inherited model
 
@@ -76,4 +76,18 @@ The repository uses `KeePassXC-Kdbx`; the NuGet package, assembly, namespace and
 
 ## Streaming operations
 
-The library streams block framing, encryption and compression, with a guarded XML parser. The mutable model and XML DOM remain in memory. See [API.md](API.md) for stage-local progress and cancellation and [SECURITY.md](SECURITY.md) for resource limits and remaining restrictions.
+The library streams block framing, encryption and compression, with a guarded XML parser. The mutable model and bounded local XML fragments remain in memory. See [API.md](API.md) for stage-local progress and cancellation and [SECURITY.md](SECURITY.md) for resource limits and remaining restrictions.
+
+## Exact format versions
+
+By default, saves retain the opened database's exact wire version. New databases default to 4.1 (the legacy `Format = Kdbx3` option still selects 3.1). To select an exact output version:
+
+```csharp
+db.Settings.SaveVersionMode = KdbxSaveVersionMode.Explicit;
+db.Settings.TargetVersion = new KdbxVersion(4, 0);
+string[] issues = db.GetSaveCompatibilityIssues();
+if (issues.Length == 0)
+    db.Save();
+```
+
+`Latest` and `MinimumCompatible` select a target without replacing the configured KDF or cipher. `GetTargetVersion()` exposes the selection before I/O. A compatibility preflight is not a guarantee of file-system success or full format fidelity. Detected unknown content still blocks saving. See [COMPLIANCE.md](COMPLIANCE.md) for supported features and outstanding interoperability work.

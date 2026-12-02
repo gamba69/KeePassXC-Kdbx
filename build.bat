@@ -1,28 +1,16 @@
 @echo off
 setlocal EnableExtensions
 set "ROOT=%~dp0"
-set "RELEASE=0"
-set "COVER=0"
-:parse
+set "PS_ARGS=-Full -EnforceCoverage"
 if "%~1"=="" goto run
-if /I "%~1"=="release" (
-  set "RELEASE=1"
-  shift /1
-  goto parse
-)
-if /I "%~1"=="cover" (
-  set "COVER=1"
-  shift /1
-  goto parse
+if /I "%~1"=="quick" if "%~2"=="" (
+  set "PS_ARGS="
+  goto run
 )
 >&2 echo [FAIL] Unknown build argument
->&2 echo Usage: build.bat [release] [cover]
+>&2 echo Usage: build.bat [quick]
 exit /b 2
 :run
-set "PS_ARGS="
-if "%RELEASE%"=="1" set "PS_ARGS=-Full"
-if "%COVER%"=="1" set "PS_ARGS=%PS_ARGS% -EnforceCoverage"
-echo [INFO] Extended release tests: %RELEASE% / Strict coverage: %COVER%
 where dotnet >nul 2>&1
 if errorlevel 1 (
   >&2 echo [FAIL] .NET 10 SDK is required

@@ -9,6 +9,21 @@ namespace KeePassXC.Kdbx;
 /// </summary>
 public class Group
 {
+    /// <summary>Gets or sets the optional KDBX DefaultAutoTypeSequence value.</summary>
+    public string? DefaultAutoTypeSequence { get; set; }
+
+    /// <summary>Gets or sets the optional KDBX LastTopVisibleEntry value.</summary>
+    public Guid? LastTopVisibleEntry { get; set; }
+
+    /// <summary>Gets or sets the optional KDBX PreviousParentGroup value.</summary>
+    public Guid? PreviousParentGroup { get; set; }
+
+    /// <summary>Gets or sets the optional KDBX Tags value.</summary>
+    public string? Tags { get; set; }
+
+    /// <summary>Gets or sets the encrypted custom data items.</summary>
+    public List<CustomDataItem> CustomData { get; set; } = [];
+
 
     private KdbxDatabase? _db = null;
     private Group? _pg = null;
@@ -75,6 +90,58 @@ public class Group
 
     private readonly List<Entry> _entries = [];
     private readonly List<Group> _groups = [];
+    private readonly List<object> _children = [];
+
+    /// <summary>Gets the direct Entry and Group children in their original mixed order.</summary>
+    public ReadOnlyCollection<object> Children => _children.AsReadOnly();
+
+    /// <summary>Gets the inherited auto-type policy (enabled if no ancestor overrides it).</summary>
+    public bool EffectiveAutoTypeEnabled => ResolvePolicy(g => g.EnableAutoType);
+
+    /// <summary>Gets the inherited search policy (enabled if no ancestor overrides it).</summary>
+    public bool EffectiveSearchingEnabled => ResolvePolicy(g => g.EnableSearching);
+
+    /// <summary>Gets the nearest non-empty inherited default auto-type sequence, or an empty string.</summary>
+    public string EffectiveAutoTypeSequence
+    {
+        get
+        {
+            for (Group? current = this; current != null; current = current.ParentGroup)
+                if (!string.IsNullOrEmpty(current.DefaultAutoTypeSequence)) return current.DefaultAutoTypeSequence;
+            return "";
+        }
+    }
+
+    private bool ResolvePolicy(Func<Group, bool?> policy)
+    {
+        for (Group? current = this; current != null; current = current.ParentGroup)
+            if (policy(current) is { } value) return value;
+        return true;
+    }
+
+    /// <summary>Changes the position of an existing direct child within the mixed child list.</summary>
+    /// <param name="child">The direct entry or group.</param>
+    /// <param name="index">The final zero-based position.</param>
+    public void ReorderChild(object child, int index)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        int old = _children.IndexOf(child);
+        if (old < 0) throw new ArgumentException("Object is not a direct child.", nameof(child));
+        if (index < 0 || index >= _children.Count) throw new ArgumentOutOfRangeException(nameof(index));
+        if (old == index) return;
+        _children.RemoveAt(old);
+        _children.Insert(index, child);
+        _entries.Clear();
+        _groups.Clear();
+        foreach (var item in _children)
+        {
+            if (item is Entry entry) _entries.Add(entry);
+            else _groups.Add((Group)item);
+        }
+        if (child is Entry e) e.Times.LocationChanged = global::KeePassXC.Kdbx.Times.UtcNowSeconds();
+        else ((Group)child).Times.LocationChanged = global::KeePassXC.Kdbx.Times.UtcNowSeconds();
+        _db?.SetChanged();
+    }
 
     /// <summary>
     /// Gets a read-only view of the entries directly contained by this group.
@@ -95,9 +162,11 @@ public class Group
     /// <exception cref="InvalidOperationException">The entry already belongs to a group.</exception>
     public void AddEntry(Entry entry)
     {
+        ArgumentNullException.ThrowIfNull(entry);
         if (entry.ParentGroup != null)
             throw new InvalidOperationException("Entry is already in a group.");
         _entries.Add(entry);
+        _children.Add(entry);
         entry.SetDatabase(_db);
         entry.SetParentGroup(this);
         if (_db != null)
@@ -117,6 +186,8 @@ public class Group
         if (entry.ParentGroup != this)
             throw new InvalidOperationException("Entry is not in this group.");
         _entries.Remove(entry);
+        _children.Remove(entry);
+        if (LastTopVisibleEntry == entry.Uuid) LastTopVisibleEntry = Guid.Empty;
         entry.SetParentGroup(null);
         if (_db != null)
         {
@@ -139,6 +210,7 @@ public class Group
         if (group.ParentGroup != null || group._db != null)
             throw new InvalidOperationException("Group is already in a database or group.");
         _groups.Add(group);
+        _children.Add(group);
         group.SetParentGroup(this);
         group.SetDatabaseRecursive(_db);
         if (_db != null)
@@ -158,6 +230,7 @@ public class Group
         if (group.ParentGroup != this)
             throw new InvalidOperationException("Group is not in this group.");
         _groups.Remove(group);
+        _children.Remove(group);
         group.SetParentGroup(null);
         if (_db != null)
         {
@@ -176,12 +249,26 @@ public class Group
     public void Delete()
     {
         if (_pg == null) return;
-        if (_db?.IsRecycleBinEnabled() == true)
+        if (_db?.IsRecycleBinEnabled() == true && !_db.IsInRecycleBin(this))
         {
-            MoveTo(_db.GetOrCreateRecycleBin());
+            var bin = _db.GetOrCreateRecycleBin();
+            if (IsAncestorOf(bin)) throw new InvalidOperationException("Cannot recycle a group containing the recycle bin.");
+            MoveTo(bin);
         }
         else
         {
+            if (_db is { } db)
+            {
+                var pending = new Stack<Group>();
+                pending.Push(this);
+                while (pending.TryPop(out var group))
+                {
+                    db.RecordDeleted(group.Uuid);
+                    db.ClearDeletedGroupReferences(group.Uuid);
+                    foreach (var entry in group.Entries) db.RecordDeleted(entry.Uuid);
+                    foreach (var child in group.Groups) pending.Push(child);
+                }
+            }
             _pg.RemoveGroup(this);
         }
     }
@@ -195,12 +282,31 @@ public class Group
     /// </exception>
     public void MoveTo(Group parent)
     {
+        ArgumentNullException.ThrowIfNull(parent);
         if (parent == this)
             throw new InvalidOperationException("Cannot move a group into itself.");
         if (this.IsAncestorOf(parent))
             throw new InvalidOperationException("Cannot move a group into one of its descendants.");
-        _pg?.RemoveGroup(this);
+        if (ReferenceEquals(_pg, parent)) return;
+        if (_db != null && (_pg is null || !ReferenceEquals(_db, parent.Database)))
+            throw new InvalidOperationException("Cannot move a database root or move a group across database boundaries.");
+        if (_db?.GetRecycleBin() == this) throw new InvalidOperationException("Cannot move the recycle bin.");
+        var previous = _pg;
+        bool rememberParent = previous != null && _db?.CanRecordPreviousParent() == true;
+        previous?.RemoveGroup(this);
         parent.AddGroup(this);
+        if (rememberParent) PreviousParentGroup = previous!.Uuid;
+        Times.LocationChanged = global::KeePassXC.Kdbx.Times.UtcNowSeconds();
+    }
+
+    /// <summary>Restores this recycled group to its previous parent, or to the root if that parent is unavailable.</summary>
+    /// <param name="destination">Optional explicit destination outside the recycle bin.</param>
+    public void RestoreFromRecycleBin(Group? destination = null)
+    {
+        var db = _db ?? throw new InvalidOperationException("Group is not attached to a database.");
+        if (!db.IsInRecycleBin(this) || ReferenceEquals(this, db.GetRecycleBin()))
+            throw new InvalidOperationException("Group is not a recyclable item.");
+        MoveTo(db.ResolveRestoreDestination(PreviousParentGroup, destination, this));
     }
 
     /// <summary>
@@ -220,11 +326,22 @@ public class Group
             EnableAutoType = this.EnableAutoType,
             EnableSearching = this.EnableSearching,
             Times = this.Times.Clone(),
+            DefaultAutoTypeSequence = this.DefaultAutoTypeSequence,
+            LastTopVisibleEntry = this.LastTopVisibleEntry.HasValue ? Guid.Empty : null,
+            PreviousParentGroup = this.PreviousParentGroup,
+            Tags = this.Tags,
+            CustomData = this.CustomData.Select(item => item.Copy()).ToList(),
         };
-        foreach (var entry in this.Entries)
-            clone.AddEntry(entry.Clone());
-        foreach (var group in this.Groups)
-            clone.AddGroup(group.Clone());
+        foreach (var child in _children)
+        {
+            if (child is Entry entry)
+            {
+                var copy = entry.Clone();
+                clone.AddEntry(copy);
+                if (LastTopVisibleEntry == entry.Uuid) clone.LastTopVisibleEntry = copy.Uuid;
+            }
+            else clone.AddGroup(((Group)child).Clone());
+        }
         return clone;
     }
 

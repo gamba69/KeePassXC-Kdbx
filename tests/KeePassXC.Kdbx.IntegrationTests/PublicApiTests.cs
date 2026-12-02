@@ -83,6 +83,32 @@ public sealed class PublicApiTests : IDisposable
         Assert.NotNull(reopened.FindGroup("Legacy"));
     }
 
+    [Fact]
+    public async Task ExactKdbx40VersionIsPreservedByPackageConsumer()
+    {
+        string path = GetPath("exact-version.kdbx");
+        var settings = new KdbxSettings
+        {
+            SaveVersionMode = KdbxSaveVersionMode.Explicit,
+            TargetVersion = new KdbxVersion(4, 0),
+            Kdf = new AesKdf(new byte[32], 32)
+        };
+        using (var database = KdbxDatabase.Create("password", settings))
+        {
+            Assert.True(KdbxFormatCapabilities.CanWrite(settings.TargetVersion!));
+            Assert.Equal(settings.TargetVersion, database.GetTargetVersion());
+            Assert.Empty(database.GetSaveCompatibilityIssues());
+            await database.SaveAsAsync(path);
+        }
+        using var reopened = KdbxDatabase.Open(path, "password");
+        Assert.Equal(new KdbxVersion(4, 0), reopened.Version);
+        await reopened.SaveAsync();
+        Assert.Equal(new KdbxVersion(4, 0), reopened.Version);
+        reopened.Settings.SaveVersionMode = KdbxSaveVersionMode.Latest;
+        await reopened.SaveAsync();
+        Assert.Equal(new KdbxVersion(4, 1), reopened.Version);
+    }
+
     public void Dispose()
     {
         Directory.Delete(_tempDirectory, recursive: true);

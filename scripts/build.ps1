@@ -9,12 +9,15 @@ $integration = 'tests/KeePassXC.Kdbx.IntegrationTests/KeePassXC.Kdbx.Integration
 $aot = 'examples/KeePassXC.Kdbx.Example/KeePassXC.Kdbx.Example.csproj'
 . (Join-Path $PSScriptRoot 'test-report.ps1')
 Push-Location $root
+$buildWatch = [Diagnostics.Stopwatch]::StartNew()
+$mode = if ($Full -and $EnforceCoverage) { 'FULL BUILD & VALIDATION' } else { 'QUICK BUILD' }
 try {
     function Run([string]$Name,[string]$Executable,[string[]]$Arguments) {
         Write-Host "[STEP] $Name" -ForegroundColor Cyan
+        $watch = [Diagnostics.Stopwatch]::StartNew()
         & $Executable @Arguments
         if ($LASTEXITCODE -ne 0) { throw "$Name returned $LASTEXITCODE" }
-        Write-Host "[PASS] $Name" -ForegroundColor Green
+        Write-Host "[PASS] $Name ($($watch.Elapsed))" -ForegroundColor Green
     }
     function Restore-Locked([string]$Name,[string[]]$Arguments,[string[]]$Locks,[switch]$Transient) {
         $existing = @($Locks | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
@@ -33,9 +36,8 @@ try {
         Write-Host "[STEP] $Name" -ForegroundColor Cyan
         $location = Join-Path $results $Folder
         New-Item -ItemType Directory -Path $location -Force | Out-Null
-        & dotnet test $Project -c Release --no-build --no-restore --logger 'trx;LogFileName=results.trx' --logger 'console;verbosity=minimal' --results-directory $location --settings 'tests/coverage.runsettings' --collect 'XPlat Code Coverage'
-        $code = $LASTEXITCODE
-        Write-TestReport (Join-Path $location 'results.trx') $Name $code (Join-Path $results 'test-cases.txt')
+        $arguments = @('test',$Project,'-c','Release','--no-build','--no-restore','--logger','trx;LogFileName=results.trx','--logger','console;verbosity=detailed','--results-directory',$location,'--settings','tests/coverage.runsettings','--collect','XPlat Code Coverage','--tl:off')
+        Invoke-LiveTestSuite $arguments (Join-Path $location 'results.trx') $Name (Join-Path $results 'test-cases.txt')
     }
     foreach ($p in @($lib,$unit,$integration,$aot,'KeePassXC.Kdbx.slnx','LICENSE','README.md','UPSTREAM.md','UPSTREAM-FILES.txt','THIRD-PARTY-NOTICES.md','CHANGELOG.md','NuGet.Consumer.config')) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "Missing $p" }
@@ -43,6 +45,13 @@ try {
     [xml]$props = Get-Content -LiteralPath 'Directory.Build.props' -Raw
     $version = [string]$props.Project.PropertyGroup.Version
     if ($version -notmatch '^\d+\.\d+\.\d+(\.[1-9]\d*)?$') { throw 'Invalid version' }
+    Write-Host '============================================================' -ForegroundColor Cyan
+    Write-Host "KEEPASSXC KDBX - BUILD $version" -ForegroundColor Cyan
+    Write-Host $mode -ForegroundColor $(if ($Full -and $EnforceCoverage) { 'Green' } else { 'Yellow' })
+    Write-Host "EXTENDED TESTS: $($Full.IsPresent) / STRICT COVERAGE: $($EnforceCoverage.IsPresent)"
+    Write-Host 'DEPENDENCY AUDIT / NATIVE AOT / NUGET VALIDATION: ENABLED'
+    Write-Host 'USAGE: build.bat = FULL; build.bat quick = QUICK'
+    Write-Host '============================================================' -ForegroundColor Cyan
     if ((Get-Content 'CHANGELOG.md' -Raw) -notmatch ('(?m)^## \['+[regex]::Escape($version)+'\]')) { throw 'Missing changelog entry' }
     [xml]$project = Get-Content -LiteralPath $lib -Raw
     if ($project.Project.PropertyGroup.PackageId -ne 'KeePassXC.Kdbx' -or $project.Project.PropertyGroup.AssemblyName -ne 'KeePassXC.Kdbx' -or $project.Project.PropertyGroup.RootNamespace -ne 'KeePassXC.Kdbx') { throw 'Package identity mismatch' }
@@ -77,8 +86,10 @@ try {
     $env:KDBX_QA_RESULTS = $results
     Run-Tests 'Unit and regression tests' $unit 'unit'
     Run-Tests 'Public API integration tests' $integration 'integration'
+    $coverageWatch = [Diagnostics.Stopwatch]::StartNew()
     & (Join-Path $PSScriptRoot 'test-coverage-input.ps1')
     & (Join-Path $PSScriptRoot 'coverage-report.ps1') -Results $results -Enforce:$EnforceCoverage
+    Write-Host "[TIME] Coverage validation: $($coverageWatch.Elapsed)"
     $aotLocks = @(@($lib,$aot) | ForEach-Object { Join-Path (Split-Path -Parent $_) 'packages.aot.lock.json' })
     Restore-Locked 'Native AOT win-x64' @('restore',$aot,'-r','win-x64','-p:SelfContained=true','-p:PublishAot=true','--nologo') $aotLocks
     & (Join-Path $PSScriptRoot 'dependency-report.ps1') -Results $results -Graph 'aot' -Locks $aotLocks
@@ -111,16 +122,21 @@ try {
     Run 'Build package consumer' 'dotnet' (@('build',$integration,'-c','Release','--no-restore','--nologo') + $consumerProps)
     $consumerResults = Join-Path $results 'consumer'
     New-Item -ItemType Directory -Path $consumerResults -Force | Out-Null
-    & dotnet test $integration -c Release --no-build --no-restore --logger 'trx;LogFileName=results.trx' --logger 'console;verbosity=minimal' --results-directory $consumerResults @consumerProps
-    $code = $LASTEXITCODE
-    Write-TestReport (Join-Path $consumerResults 'results.trx') 'NuGet package consumer tests' $code (Join-Path $results 'test-cases.txt')
+    $consumerTestArgs = @('test',$integration,'-c','Release','--no-build','--no-restore','--logger','trx;LogFileName=results.trx','--logger','console;verbosity=detailed','--results-directory',$consumerResults,'--tl:off') + $consumerProps
+    Invoke-LiveTestSuite $consumerTestArgs (Join-Path $consumerResults 'results.trx') 'NuGet package consumer tests' (Join-Path $results 'test-cases.txt')
+    Write-SlowestTests $results
     [IO.File]::WriteAllText("$package.sha256", "$hash  $([IO.Path]::GetFileName($package))`n", [Text.UTF8Encoding]::new($false))
     Write-Host "[PASS] Package: $package"
     Write-Host "[PASS] SHA256: $hash"
     Write-Host "[INFO] Test reports: $results"
-    Write-Host '[SUMMARY] Build complete; package not published.'
+    Write-Host "[SUMMARY] $mode complete ($($buildWatch.Elapsed)); package not published."
 } catch {
-    Write-Host "[FAIL] $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "[FAIL] $mode ($($buildWatch.Elapsed)): $($_.Exception.Message)" -ForegroundColor Red
+    # Preserve diagnostic timings even when a later validation gate fails.
+    try {
+        $failedResults = Join-Path $root 'artifacts/test-results'
+        if (Test-Path -LiteralPath (Join-Path $failedResults 'unit/results.trx')) { Write-SlowestTests $failedResults }
+    } catch { Write-Host '[INFO] Slowest-test report unavailable for this failed run.' }
     # Never leave an apparently publishable package after failed verification.
     if (Test-Path -LiteralPath 'dist') { Remove-Item -LiteralPath 'dist' -Recurse -Force -ErrorAction SilentlyContinue }
     exit 1

@@ -52,7 +52,7 @@ internal class KdbxReader
             _db.ReportProgress(KdbxOperationStage.ReadPayload, 0);
             using var encKey = new EncryptionKey(header.MasterSeed, derived);
             if (header.IsVersion4) ReadV4(header, encKey, headerBytes, stream);
-            else ReadV3(header, encKey, stream);
+            else ReadV3(header, encKey, stream, SHA256.HashData(headerBytes));
             _db.Version = header.Version;
             if (header.HasUnsupportedContent) _db.MarkUnsupportedContent();
         }
@@ -67,7 +67,7 @@ internal class KdbxReader
     // ── KDBX 3.x ────────────────────────────────────────────────────────────────
     // File: [Header][SymmetricCipher([StreamStartBytes(32)][HashedBlockStream][XML])]
 
-    private void ReadV3(KdbxHeader header, EncryptionKey encKey, Stream stream)
+    private void ReadV3(KdbxHeader header, EncryptionKey encKey, Stream stream, byte[] headerHash)
     {
         var cipher = header.CreateCipher(encKey.GetKey());
         using var decrypted = cipher.CreateDecryptingStream(stream);
@@ -87,7 +87,7 @@ internal class KdbxReader
             bytes => _db.ReportProgress(KdbxOperationStage.ReadPayload, bytes));
         var settings = KdbxSettings.FromHeader(header, header.InnerRandomStreamId, _limits);
         var ps = new ProtectedStream(header.InnerRandomStreamId, header.ProtectedStreamKey!);
-        new KdbxXmlReader(_db, ps, isV4: false, limits: _limits, ct: _ct).ReadFrom(plain, blocks.RequireEnd);
+        new KdbxXmlReader(_db, ps, isV4: false, limits: _limits, ct: _ct, expectedHeaderHash: headerHash).ReadFrom(plain, blocks.RequireEnd);
         _db.Settings = settings;
     }
 

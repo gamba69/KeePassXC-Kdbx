@@ -41,6 +41,46 @@ public class KdbxSettings
     /// <remarks>KDBX 3.x requires an <see cref="AesKdf"/> instance.</remarks>
     public IKdf Kdf { get; set; } = DefaultArgon2id();
 
+    /// <summary>Gets or sets the wire-version selection policy. Preserve is the default.</summary>
+    public KdbxSaveVersionMode SaveVersionMode { get; set; }
+
+    /// <summary>Gets or sets the exact output version for Explicit mode.</summary>
+    public KdbxVersion? TargetVersion { get; set; }
+
+    private byte[]? _publicCustomData;
+
+    /// <summary>Gets or sets a defensive copy of the encoded public header Variant Dictionary (KDBX 4 only).
+    /// This data is authenticated but NOT encrypted. Never store secrets here.</summary>
+    public byte[]? PublicCustomData
+    {
+        get => _publicCustomData?.ToArray();
+        set
+        {
+            if (value is not null)
+            {
+                if (value.Length > 4 * 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(value));
+                _ = VariantMap.Read(value);
+            }
+            _publicCustomData = value?.ToArray();
+        }
+    }
+
+    private byte[]? _legacyHeaderComment;
+
+    /// <summary>Gets or sets the opaque KDBX 3 header comment. This field is not encrypted.</summary>
+    public byte[]? LegacyHeaderComment
+    {
+        get => _legacyHeaderComment?.ToArray();
+        set
+        {
+            if (value is { Length: > ushort.MaxValue }) throw new ArgumentOutOfRangeException(nameof(value));
+            _legacyHeaderComment = value?.ToArray();
+        }
+    }
+
+    internal bool HasLegacyHeaderComment => _legacyHeaderComment is not null;
+    internal bool HasPublicCustomData => _publicCustomData is not null;
+
     // ── Internal helpers ──────────────────────────────────────────────────────
 
     internal static KdbxSettings FromHeader(IHeader header, ProtectedStreamAlgorithm innerAlgo, KdbxResourceLimits? limits = null) =>
@@ -51,20 +91,28 @@ public class KdbxSettings
             IsCompressed = header.IsCompressed,
             InnerStreamAlgorithm = innerAlgo,
             Kdf = header.CreateKdf(limits),
+            PublicCustomData = (header as KdbxHeader)?.PublicCustomData,
+            LegacyHeaderComment = (header as KdbxHeader)?.LegacyComment,
         };
 
     // Validates the settings and builds a fresh KdbxHeader (new random MasterSeed, IV, etc.).
     // Throws InvalidOperationException if the configuration is invalid (e.g. Argon2 with V3).
-    internal KdbxHeader ToHeader(KdbxResourceLimits? limits = null)
+    internal KdbxHeader ToHeader(KdbxResourceLimits? limits = null, KdbxVersion? target = null)
     {
-        if (Format == KdbxFormat.Kdbx4)
-            return KdbxHeader.CreateNewV4(Cipher, Kdf, IsCompressed, limits);
+        target ??= KdbxFormatCapabilities.ForGeneration(Format);
+        if (!KdbxFormatCapabilities.CanWrite(target)) throw new NotSupportedException("Unsupported output version.");
+        if (target.Major == 4)
+        {
+            if (HasLegacyHeaderComment) throw new KdbxException(KdbxErrorCode.DataLossRisk);
+            return KdbxHeader.CreateNewV4(Cipher, Kdf, IsCompressed, limits, target, _publicCustomData);
+        }
+        if (HasPublicCustomData) throw new KdbxException(KdbxErrorCode.DataLossRisk);
 
         if (Kdf is not AesKdf aesKdf)
             throw new InvalidOperationException(
                 "KDBX 3.x only supports AES-KDF. Set Kdf to an AesKdf instance.");
 
-        return KdbxHeader.CreateNewV3(Cipher, InnerStreamAlgorithm, aesKdf.Rounds, IsCompressed);
+        return KdbxHeader.CreateNewV3(Cipher, InnerStreamAlgorithm, aesKdf.Rounds, IsCompressed, _legacyHeaderComment);
     }
 
     internal static Argon2Kdf DefaultArgon2id() => new(

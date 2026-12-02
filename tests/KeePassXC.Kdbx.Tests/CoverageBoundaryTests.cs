@@ -299,7 +299,7 @@ public sealed class CoverageBoundaryTests
 
     [Theory]
     [InlineData("<KeePassFile><Meta><DatabaseName>a</DatabaseName><DatabaseName>b</DatabaseName></Meta></KeePassFile>", false)]
-    [InlineData("<KeePassFile><Root><Group><Group/><Entry/></Group></Root></KeePassFile>", false)]
+    [InlineData("<KeePassFile><Root><Group><Group/><Entry/><Future/></Group></Root></KeePassFile>", false)]
     [InlineData("<KeePassFile><Meta><Binaries/></Meta></KeePassFile>", true)]
     [InlineData("<KeePassFile><Meta><CustomIcons><Icon/></CustomIcons></Meta></KeePassFile>", true)]
     [InlineData("<KeePassFile><Root><Group><Entry><String><Key>a</Key></String></Entry></Group></Root></KeePassFile>", true)]

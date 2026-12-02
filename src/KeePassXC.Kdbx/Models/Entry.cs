@@ -9,6 +9,25 @@ namespace KeePassXC.Kdbx;
 /// </summary>
 public class Entry
 {
+    /// <summary>Gets or sets the optional KDBX QualityCheck value.</summary>
+    public bool? QualityCheck { get; set; }
+
+    /// <summary>Gets or sets the optional KDBX PreviousParentGroup value.</summary>
+    public Guid? PreviousParentGroup { get; set; }
+
+    /// <summary>Gets or sets the encrypted custom data items.</summary>
+    public List<CustomDataItem> CustomData { get; set; } = [];
+
+
+    /// <summary>Gets whether auto-type is enabled by this entry and its inherited group policy.</summary>
+    public bool EffectiveAutoTypeEnabled => AutoType.Enabled && (_pg?.EffectiveAutoTypeEnabled ?? true);
+
+    /// <summary>Gets whether searching is enabled by the inherited group policy.</summary>
+    public bool EffectiveSearchingEnabled => _pg?.EffectiveSearchingEnabled ?? true;
+
+    /// <summary>Gets the entry sequence or its inherited group sequence; empty means host default.</summary>
+    public string EffectiveAutoTypeSequence => string.IsNullOrEmpty(AutoType.DefaultSequence)
+        ? _pg?.EffectiveAutoTypeSequence ?? "" : AutoType.DefaultSequence;
 
     private KdbxDatabase? _db = null;
     private Group? _pg = null;
@@ -107,7 +126,7 @@ public class Entry
     /// <summary>
     /// Gets or sets the standard <c>Password</c> field.
     /// </summary>
-    /// <remarks>New password fields are protected by default.</remarks>
+    /// <remarks>New password fields follow the attached database memory-protection policy; detached entries default to protected.</remarks>
     public string Password
     {
         get => Strings.GetValueOrDefault("Password")?.Value ?? "";
@@ -135,7 +154,23 @@ public class Entry
         if (Strings.TryGetValue(key, out var existing))
             existing.Value = value;
         else
-            Strings[key] = new EntryString { Value = value, Protected = defaultProtected };
+        {
+            bool protect = defaultProtected;
+            if (_db is { } db)
+            {
+                var meta = db.Metadata;
+                protect = key switch
+                {
+                    "Title" => meta.ProtectTitle ?? defaultProtected,
+                    "UserName" => meta.ProtectUserName ?? defaultProtected,
+                    "Password" => meta.ProtectPassword,
+                    "URL" => meta.ProtectUrl ?? defaultProtected,
+                    "Notes" => meta.ProtectNotes ?? defaultProtected,
+                    _ => defaultProtected
+                };
+            }
+            Strings[key] = new EntryString { Value = value, Protected = protect };
+        }
     }
 
     // ── CRUD ──────────────────────────────────────────────────────────────────
@@ -147,12 +182,13 @@ public class Entry
     public void Delete()
     {
         if (_pg == null) return;
-        if (_db?.IsRecycleBinEnabled() == true)
+        if (_db?.IsRecycleBinEnabled() == true && !_db.IsInRecycleBin(_pg))
         {
             MoveTo(_db.GetOrCreateRecycleBin());
         }
         else
         {
+            _db?.RecordDeleted(Uuid);
             _pg.RemoveEntry(this);
         }
     }
@@ -164,8 +200,25 @@ public class Entry
     /// <exception cref="InvalidOperationException">The destination group cannot accept the entry.</exception>
     public void MoveTo(Group group)
     {
-        _pg?.RemoveEntry(this);
+        ArgumentNullException.ThrowIfNull(group);
+        if (ReferenceEquals(_pg, group)) return;
+        if (_db != null && !ReferenceEquals(_db, group.Database))
+            throw new InvalidOperationException("Cannot move an attached entry across database boundaries.");
+        var previous = _pg;
+        bool rememberParent = previous != null && _db?.CanRecordPreviousParent() == true;
+        previous?.RemoveEntry(this);
         group.AddEntry(this);
+        if (rememberParent) PreviousParentGroup = previous!.Uuid;
+        Times.LocationChanged = global::KeePassXC.Kdbx.Times.UtcNowSeconds();
+    }
+
+    /// <summary>Restores this recycled entry to its previous parent, or to the root if unavailable.</summary>
+    /// <param name="destination">Optional explicit destination outside the recycle bin.</param>
+    public void RestoreFromRecycleBin(Group? destination = null)
+    {
+        var db = _db ?? throw new InvalidOperationException("Entry is not attached to a database.");
+        if (!db.IsInRecycleBin(_pg)) throw new InvalidOperationException("Entry is not in the recycle bin.");
+        MoveTo(db.ResolveRestoreDestination(PreviousParentGroup, destination, null));
     }
 
     /// <summary>
@@ -177,6 +230,7 @@ public class Entry
         var snapshot = DeepCopy();
         update(this);
         History.Add(snapshot);
+        Times.LastModificationTime = global::KeePassXC.Kdbx.Times.UtcNowSeconds();
         TrimHistory();
         _db?.SetChanged();
     }
@@ -191,6 +245,29 @@ public class Entry
         clone.Uuid = Guid.NewGuid();
         clone.History.Clear();
         return clone;
+    }
+
+    /// <summary>Restores a historical snapshot, first backing up the current state and retaining the live UUID and location.</summary>
+    /// <param name="index">The zero-based history index.</param>
+    public void RestoreHistory(int index)
+    {
+        var snapshot = History[index].DeepCopy();
+        Update(entry =>
+        {
+            entry.IconId = snapshot.IconId;
+            entry.CustomIconUuid = snapshot.CustomIconUuid;
+            entry.ForegroundColor = snapshot.ForegroundColor;
+            entry.BackgroundColor = snapshot.BackgroundColor;
+            entry.OverrideUrl = snapshot.OverrideUrl;
+            entry.Tags = snapshot.Tags;
+            entry.QualityCheck = snapshot.QualityCheck;
+            entry.CustomData = snapshot.CustomData;
+            entry.Strings = snapshot.Strings;
+            entry.Binaries = snapshot.Binaries;
+            entry.AutoType = snapshot.AutoType;
+            entry.Times.ExpiryTime = snapshot.Times.ExpiryTime;
+            entry.Times.Expires = snapshot.Times.Expires;
+        });
     }
 
     // ── Internal ──────────────────────────────────────────────────────────────
@@ -214,6 +291,9 @@ public class Entry
             OverrideUrl = this.OverrideUrl,
             Tags = this.Tags,
             Times = this.Times.Clone(),
+            QualityCheck = this.QualityCheck,
+            PreviousParentGroup = this.PreviousParentGroup,
+            CustomData = this.CustomData.Select(item => item.Copy()).ToList(),
             AutoType = CloneAutoType(this.AutoType),
         };
         foreach (var (k, v) in this.Strings)
@@ -226,9 +306,36 @@ public class Entry
 
     private void TrimHistory()
     {
-        int maxItems = _db?.Metadata?.HistoryMaxItems ?? 10;
-        while (History.Count > maxItems)
-            History.RemoveAt(0);
+        int maxItems = _db?.Metadata.HistoryMaxItems ?? 10;
+        long maxSize = _db?.Metadata.HistoryMaxSize ?? 6_291_456;
+        while (maxItems >= 0 && History.Count > maxItems) RemoveOldest();
+        if (maxSize < 0) return;
+        long size = 0;
+        foreach (var item in History) size = checked(size + item.EstimateHistorySize());
+        while (History.Count != 0 && size > maxSize) size -= RemoveOldest().EstimateHistorySize();
+
+        Entry RemoveOldest()
+        {
+            int index = 0;
+            for (int i = 1; i < History.Count; i++)
+                if (History[i].Times.LastModificationTime < History[index].Times.LastModificationTime) index = i;
+            var item = History[index];
+            History.RemoveAt(index);
+            return item;
+        }
+    }
+
+    // An explicit deterministic estimate, not CLR allocation accounting or KeePass's exact estimator.
+    private long EstimateHistorySize()
+    {
+        long size = 256;
+        Add(ForegroundColor); Add(BackgroundColor); Add(OverrideUrl); Add(Tags); Add(AutoType.DefaultSequence);
+        foreach (var (key, value) in Strings) { Add(key); Add(value.Value); size += 32; }
+        foreach (var bin in Binaries) { Add(bin.Name); size += bin.Data.LongLength + 32; }
+        foreach (var item in CustomData) { Add(item.Key); Add(item.Value); size += 32; }
+        foreach (var association in AutoType.Associations) { Add(association.Window); Add(association.Sequence); size += 32; }
+        return size;
+        void Add(string value) => size += (long)value.Length * sizeof(char);
     }
 
     private static AutoType CloneAutoType(AutoType at) => new()

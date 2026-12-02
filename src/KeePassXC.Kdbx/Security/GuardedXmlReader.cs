@@ -2,8 +2,7 @@ using System.Xml;
 
 namespace KeePassXC.Kdbx;
 
-// XDocument remains the model parser, but validation is applied during its
-// single forward read rather than by buffering and scanning serialized XML twice.
+// Apply limits to the forward XML traversal, including all buffered fragments.
 internal sealed class GuardedXmlReader(XmlReader reader, KdbxResourceLimits limits, CancellationToken ct) : XmlReader
 {
     private int _nodes;

@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Package).Path)
 try {
     $names = @($zip.Entries | ForEach-Object FullName)
-    foreach ($name in @('KeePassXC.Kdbx.nuspec','lib/net10.0/KeePassXC.Kdbx.dll','lib/net10.0/KeePassXC.Kdbx.xml','LICENSE','README.md','UPSTREAM.md','THIRD-PARTY-NOTICES.md')) {
+    foreach ($name in @('KeePassXC.Kdbx.nuspec','lib/net10.0/KeePassXC.Kdbx.dll','lib/net10.0/KeePassXC.Kdbx.xml','LICENSE','README.md','UPSTREAM.md','THIRD-PARTY-NOTICES.md','COMPLIANCE.md')) {
         if ($name -cnotin $names) { throw "Missing package file: $name" }
     }
     $reader = New-Object IO.StreamReader($zip.GetEntry('KeePassXC.Kdbx.nuspec').Open())

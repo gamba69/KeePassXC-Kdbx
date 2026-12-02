@@ -18,14 +18,25 @@ internal class KdbxWriter
         _db = db;
     }
 
-    public void WriteTo(Stream stream, CancellationToken ct = default)
+    public void WriteTo(Stream stream, CancellationToken ct = default, KdbxVersion? selectedVersion = null)
     {
         ct.ThrowIfCancellationRequested();
         var limits = _db.ResourceLimits.Snapshot();
         stream = new BudgetWriteStream(stream, limits.MaxFileBytes, ct, bytes => _db.ReportProgress(KdbxOperationStage.WriteFile, bytes));
-        var header = _db.Settings.ToHeader(limits);
-        WriteModelValidation.Validate(_db, limits, ct);
-        var psKey = RandomNumberGenerator.GetBytes(64);
+        var assessment = KdbxFormatCapabilities.Assess(_db, limits, ct);
+        var target = assessment.Target;
+        if (selectedVersion is not null && selectedVersion != target)
+            throw new KdbxException(KdbxErrorCode.Conflict);
+        if (assessment.Issues.Contains("Content.Unsupported")) throw new KdbxException(KdbxErrorCode.DataLossRisk);
+        if (assessment.Issues.Contains("Version.NotWritable")) throw new NotSupportedException("Unsupported output version.");
+        // Preserve the existing InvalidOperationException contract for invalid KDF/generation combinations.
+        if (assessment.Issues.Contains("Kdf.RequiresV4")) throw new InvalidOperationException("KDBX 3 requires AES-KDF.");
+        if (assessment.Issues.Any(issue => issue.EndsWith(".Unsupported", StringComparison.Ordinal)))
+            throw new NotSupportedException("Unsupported cryptographic setting.");
+        if (assessment.Issues.Length != 0) throw new KdbxException(KdbxErrorCode.DataLossRisk);
+        var header = _db.Settings.ToHeader(limits, target);
+        WriteModelValidation.Validate(_db, limits, ct, target);
+        var psKey = RandomNumberGenerator.GetBytes(_db.Settings.InnerStreamAlgorithm == ProtectedStreamAlgorithm.Salsa20 ? 32 : 64);
         try
         {
             var ps = new ProtectedStream(_db.Settings.InnerStreamAlgorithm, psKey);
@@ -52,16 +63,21 @@ internal class KdbxWriter
         KdbxResourceLimits limits, CancellationToken ct)
     {
         header.SetInnerStream(ps.Algorithm, ps.Key);
-        using (var headerWriter = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+        using var headerBuffer = new MemoryStream();
+        header.Write(headerBuffer);
+        byte[] headerBytes = headerBuffer.ToArray();
+        byte[] headerHash;
+        try
         {
-            header.Write(headerWriter);
-            headerWriter.Flush();
+            headerHash = SHA256.HashData(headerBytes);
+            stream.Write(headerBytes);
         }
+        finally { CryptographicOperations.ZeroMemory(headerBytes); }
         var cipher = header.CreateCipher(encKey.GetKey());
         using var encrypted = cipher.CreateEncryptingStream(new LeaveOpenWriteStream(stream));
         encrypted.Write(header.StreamStartBytes!);
         using var blocks = new BlockWriteStream(encrypted, null, limits, ct);
-        var xmlWriter = new KdbxXmlWriter(_db, ps, isV4: false, ct);
+        var xmlWriter = new KdbxXmlWriter(_db, ps, isV4: false, ct, headerHash);
         WritePayload(blocks, header.IsCompressed, limits, ct, payload => xmlWriter.WriteTo(payload, limits, ct));
         blocks.Complete();
     }

@@ -7,13 +7,19 @@ using System.Text;
 namespace KeePassXC.Kdbx;
 
 // Binary key-value map used by KDBX 4.x to store KDF parameters.
-// Format: [version (1)] { [type (1)][keyLen (4 LE)][key UTF8][valLen (4 LE)][val] }* [0x00]
+// Format: [version (2 LE)] { [type (1)][keyLen (4 LE)][key UTF8][valLen (4 LE)][val] }* [0x00]
 internal class VariantMap
 {
 
     private readonly Dictionary<string, object> _data;
 
-    internal VariantMap(Dictionary<string, object> data) => _data = data;
+    internal ushort Version { get; }
+
+    internal VariantMap(Dictionary<string, object> data, ushort version = 0x0100)
+    {
+        _data = data;
+        Version = version;
+    }
 
     public static VariantMap Read(byte[] data)
     {
@@ -21,7 +27,7 @@ internal class VariantMap
         using var reader = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
 
         ushort version = reader.ReadUInt16();
-        if (version != 0x0100)
+        if ((version >> 8) != 1)
             throw new FormatException($"Unsupported VariantMap version: 0x{version:X4}");
 
         while (true)
@@ -49,7 +55,7 @@ internal class VariantMap
 
         if (reader.BaseStream.Position != reader.BaseStream.Length)
             throw new InvalidDataException("Trailing VariantMap data.");
-        return new VariantMap(map);
+        return new VariantMap(map, version);
     }
 
     private static byte[] ReadValue(BinaryReader reader)
@@ -65,7 +71,7 @@ internal class VariantMap
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
 
-        writer.Write((ushort)0x0100); // version
+        writer.Write(Version); // version
 
         foreach (var (key, value) in _data)
         {

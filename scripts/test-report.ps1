@@ -1,5 +1,5 @@
 # Read the authoritative VSTest TRX after each suite, including all theory cases.
-function Write-TestReport([string]$Path, [string]$Suite, [int]$ExitCode, [string]$ReportPath) {
+function Write-TestReport([string]$Path, [string]$Suite, [int]$ExitCode, [string]$ReportPath, [int]$LiveCount = 0) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Missing test report: $Path (runner exit $ExitCode)" }
     [xml]$trx = Get-Content -LiteralPath $Path -Raw
     $ns = [System.Xml.XmlNamespaceManager]::new($trx.NameTable)
@@ -22,7 +22,7 @@ function Write-TestReport([string]$Path, [string]$Suite, [int]$ExitCode, [string
         }
         $line = "[$status] $name ($elapsed)"
         $lines.Add($line)
-        Write-Host $line -ForegroundColor $color
+        if ($LiveCount -ne $cases.Count) { Write-Host $line -ForegroundColor $color }
     }
     $summary = "[SUMMARY] ${Suite}: $pass passed, $fail failed, $skip skipped, $($cases.Count) total"
     $lines.Add($summary)
@@ -40,4 +40,44 @@ function Write-TestReport([string]$Path, [string]$Suite, [int]$ExitCode, [string
         $trx.SelectSingleNode('/t:TestRun/t:ResultSummary', $ns).GetAttribute('outcome') -notin @('Completed','Passed')) {
         throw "$Suite failed or produced inconsistent/incomplete results (runner exit $ExitCode)."
     }
+}
+
+# Console logger is for immediate feedback; the TRX remains the authoritative result.
+function Invoke-LiveTestSuite([string[]]$Arguments, [string]$Path, [string]$Suite, [string]$ReportPath) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $completed = 0
+    & dotnet @Arguments | ForEach-Object {
+        $line = [string]$_
+        if ($line -match '^\s*(Passed|Failed|Skipped)\s+(.+?)\s+\[([^\]]+)\]\s*$') {
+            $completed++
+            $status = switch ($Matches[1]) { 'Passed' { 'PASS' } 'Failed' { 'FAIL' } default { 'SKIP' } }
+            $name = $Matches[2] -replace '[\x00-\x1F\x7F]', ' '
+            $duration = $Matches[3]
+            $color = switch ($status) { 'PASS' { 'Green' } 'FAIL' { 'Red' } default { 'Yellow' } }
+            Write-Host "[$status] #$completed $name ($duration)" -ForegroundColor $color
+        } else { Write-Host $line }
+    }
+    $code = $LASTEXITCODE
+    Write-Host "[TIME] ${Suite}: $($watch.Elapsed)"
+    Write-TestReport $Path $Suite $code $ReportPath $completed
+}
+
+function Write-SlowestTests([string]$Results) {
+    $all = @(foreach ($suite in @('unit','integration','consumer')) {
+        $path = Join-Path (Join-Path $Results $suite) 'results.trx'
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        [xml]$trx = Get-Content -LiteralPath $path -Raw
+        $ns = [System.Xml.XmlNamespaceManager]::new($trx.NameTable)
+        $ns.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+        foreach ($case in $trx.SelectNodes('/t:TestRun/t:Results/t:UnitTestResult', $ns)) {
+            [pscustomobject]@{ Suite = $suite; Name = ($case.GetAttribute('testName') -replace '[\x00-\x1F\x7F]', ' '); Duration = [TimeSpan]::Parse($case.GetAttribute('duration'), [Globalization.CultureInfo]::InvariantCulture) }
+        }
+    })
+    Write-Host '[SUMMARY] TOP 10 SLOWEST TEST CASES' -ForegroundColor Cyan
+    $lines = @(foreach ($case in ($all | Sort-Object Duration -Descending | Select-Object -First 10)) {
+        $line = "[TIME] $($case.Duration) $($case.Suite): $($case.Name)"
+        Write-Host $line
+        $line
+    })
+    Set-Content -LiteralPath (Join-Path $Results 'slowest-tests.txt') -Value $lines -Encoding UTF8
 }

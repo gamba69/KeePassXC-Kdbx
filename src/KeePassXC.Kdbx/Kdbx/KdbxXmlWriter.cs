@@ -18,18 +18,20 @@ internal class KdbxXmlWriter
     private readonly ProtectedStream _ps;
     private readonly bool _isV4;
     private readonly CancellationToken _ct;
+    private readonly byte[]? _headerHash;
     private readonly List<(bool IsProtected, byte[] Data)> _binaryPool;
 
     // Exposed for KdbxWriter.WriteV4 so it can write binaries to the inner header
     // before calling WriteTo(). Pool is built eagerly in the constructor.
     public IReadOnlyList<(bool IsProtected, byte[] Data)> BinaryPool => _binaryPool;
 
-    public KdbxXmlWriter(KdbxDatabase db, ProtectedStream ps, bool isV4, CancellationToken ct = default)
+    public KdbxXmlWriter(KdbxDatabase db, ProtectedStream ps, bool isV4, CancellationToken ct = default, byte[]? headerHash = null)
     {
         _db = db;
         _ps = ps;
         _isV4 = isV4;
         _ct = ct;
+        _headerHash = headerHash;
         _binaryPool = BuildBinaryPool();
     }
 
@@ -37,27 +39,68 @@ internal class KdbxXmlWriter
     {
         limits ??= _db.ResourceLimits.Snapshot();
         ct.ThrowIfCancellationRequested();
-        var xml = new XDocument(
-            new XElement("KeePassFile",
-                WriteMeta(_db.Metadata!),
-                new XElement("Root", WriteGroup(_db.RootGroup!))
-            )
-        );
-        // No indentation: the emitted XML vocabulary and the DOM node scan
-        // have the same structure. Reserve one node for the XML declaration.
-        using (var scan = new GuardedXmlReader(xml.CreateReader(), limits, ct))
-        {
-            int count = 1;
-            while (scan.Read())
-                if (++count > limits.MaxXmlNodes)
-                    throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX XML node limit exceeded.");
-        }
         using var text = new StreamWriter(stream, new UTF8Encoding(false, true), 4096, leaveOpen: true);
         using var bounded = new BudgetTextWriter(text, limits.MaxXmlCharacters, ct);
         using var writer = XmlWriter.Create(bounded, new XmlWriterSettings { CloseOutput = false, Indent = false });
-        xml.Save(writer);
+        int depth = 0;
+        long nodes = 0;
+        Charge(0); // XML declaration
+        writer.WriteStartDocument();
+        Start("KeePassFile");
+        Emit(WriteMeta(_db.Metadata));
+        Start("Root");
+        GroupTo(_db.RootGroup);
+        if (_db.DeletedObjects.Count != 0)
+        {
+            Start("DeletedObjects");
+            foreach (var item in _db.DeletedObjects)
+                Emit(new XElement("DeletedObject", new XElement("UUID", GuidToBase64(item.Uuid)),
+                    new XElement("DeletionTime", FormatDate(item.DeletionTime))));
+            End();
+        }
+        End();
+        End();
+        writer.WriteEndDocument();
         writer.Flush();
         bounded.Flush();
+
+        void Charge(int nodeDepth)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (++nodes > limits.MaxXmlNodes || nodeDepth > limits.MaxXmlDepth)
+                throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX XML complexity limit exceeded.");
+        }
+        void Start(string name) { Charge(depth); writer.WriteStartElement(name); depth++; }
+        void End() { depth--; Charge(depth); writer.WriteFullEndElement(); }
+        void Emit(XElement fragment)
+        {
+            using var scan = fragment.CreateReader();
+            while (scan.Read()) Charge(depth + scan.Depth);
+            fragment.WriteTo(writer);
+        }
+        void GroupTo(Group group)
+        {
+            Start("Group");
+            foreach (var field in WriteGroup(group).Elements()) Emit(field);
+            foreach (var child in group.Children)
+            {
+                if (child is Entry entry) EntryTo(entry);
+                else GroupTo((Group)child);
+            }
+            End();
+        }
+        void EntryTo(Entry entry)
+        {
+            Start("Entry");
+            foreach (var field in WriteEntry(entry).Elements()) Emit(field);
+            if (entry.History.Count != 0)
+            {
+                Start("History");
+                foreach (var item in entry.History) EntryTo(item);
+                End();
+            }
+            End();
+        }
     }
 
     // ── Meta ──────────────────────────────────────────────────────────────────
@@ -76,6 +119,30 @@ internal class KdbxXmlWriter
                 new XElement("ProtectPassword", meta.ProtectPassword ? "True" : "False")
             )
         );
+
+        if (meta.Generator is { } generatorValue) el.Add(new XElement("Generator", generatorValue));
+        if (meta.SettingsChanged is { } settingsChangedValue) el.Add(new XElement("SettingsChanged", FormatDate(settingsChangedValue)));
+        if (meta.NameChanged is { } nameChangedValue) el.Add(new XElement("DatabaseNameChanged", FormatDate(nameChangedValue)));
+        if (meta.DescriptionChanged is { } descriptionChangedValue) el.Add(new XElement("DatabaseDescriptionChanged", FormatDate(descriptionChangedValue)));
+        if (meta.DefaultUserNameChanged is { } defaultUserNameChangedValue) el.Add(new XElement("DefaultUserNameChanged", FormatDate(defaultUserNameChangedValue)));
+        if (meta.MaintenanceHistoryDays32 is { } maintenanceHistoryDaysValue) el.Add(new XElement("MaintenanceHistoryDays", maintenanceHistoryDaysValue));
+        if (meta.Color is { } colorValue) el.Add(new XElement("Color", colorValue));
+        if (meta.MasterKeyChanged is { } masterKeyChangedValue) el.Add(new XElement("MasterKeyChanged", FormatDate(masterKeyChangedValue)));
+        if (meta.MasterKeyChangeRec is { } masterKeyChangeRecValue) el.Add(new XElement("MasterKeyChangeRec", masterKeyChangeRecValue));
+        if (meta.MasterKeyChangeForce is { } masterKeyChangeForceValue) el.Add(new XElement("MasterKeyChangeForce", masterKeyChangeForceValue));
+        if (meta.MasterKeyChangeForceOnce is { } masterKeyChangeForceOnceValue) el.Add(new XElement("MasterKeyChangeForceOnce", masterKeyChangeForceOnceValue ? "True" : "False"));
+        if (meta.RecycleBinChanged is { } recycleBinChangedValue) el.Add(new XElement("RecycleBinChanged", FormatDate(recycleBinChangedValue)));
+        if (meta.EntryTemplatesGroup is { } entryTemplatesGroupValue) el.Add(new XElement("EntryTemplatesGroup", GuidToBase64(entryTemplatesGroupValue)));
+        if (meta.EntryTemplatesGroupChanged is { } entryTemplatesGroupChangedValue) el.Add(new XElement("EntryTemplatesGroupChanged", FormatDate(entryTemplatesGroupChangedValue)));
+        if (meta.LastSelectedGroup is { } lastSelectedGroupValue) el.Add(new XElement("LastSelectedGroup", GuidToBase64(lastSelectedGroupValue)));
+        if (meta.LastTopVisibleGroup is { } lastTopVisibleGroupValue) el.Add(new XElement("LastTopVisibleGroup", GuidToBase64(lastTopVisibleGroupValue)));
+        if (meta.CustomData.Count != 0) el.Add(WriteCustomData(meta.CustomData));
+        if (meta.ProtectTitle is { } protectTitleValue) el.Element("MemoryProtection")!.Add(new XElement("ProtectTitle", protectTitleValue ? "True" : "False"));
+        if (meta.ProtectUserName is { } protectUserNameValue) el.Element("MemoryProtection")!.Add(new XElement("ProtectUserName", protectUserNameValue ? "True" : "False"));
+        if (meta.ProtectUrl is { } protectUrlValue) el.Element("MemoryProtection")!.Add(new XElement("ProtectURL", protectUrlValue ? "True" : "False"));
+        if (meta.ProtectNotes is { } protectNotesValue) el.Element("MemoryProtection")!.Add(new XElement("ProtectNotes", protectNotesValue ? "True" : "False"));
+        if (!_isV4 && _headerHash is not null)
+            el.AddFirst(new XElement("HeaderHash", Convert.ToBase64String(_headerHash)));
 
         if (meta.CustomIcons.Count > 0)
         {
@@ -130,18 +197,17 @@ internal class KdbxXmlWriter
             new XElement("IsExpanded", group.IsExpanded ? "True" : "False"),
             WriteTimes(group.Times)
         );
+        if (group.DefaultAutoTypeSequence is { } defaultAutoTypeSequenceValue) el.Add(new XElement("DefaultAutoTypeSequence", defaultAutoTypeSequenceValue));
+        if (group.LastTopVisibleEntry is { } lastTopVisibleEntryValue) el.Add(new XElement("LastTopVisibleEntry", GuidToBase64(lastTopVisibleEntryValue)));
+        if (group.PreviousParentGroup is { } previousParentGroupValue) el.Add(new XElement("PreviousParentGroup", GuidToBase64(previousParentGroupValue)));
+        if (group.Tags is { } tagsValue) el.Add(new XElement("Tags", tagsValue));
+        if (group.CustomData.Count != 0) el.Add(WriteCustomData(group.CustomData));
         if (group.CustomIconUuid != Guid.Empty)
             el.Add(new XElement("CustomIconUUID", GuidToBase64(group.CustomIconUuid)));
         if (group.EnableAutoType.HasValue)
             el.Add(new XElement("EnableAutoType", group.EnableAutoType.Value ? "True" : "False"));
         if (group.EnableSearching.HasValue)
             el.Add(new XElement("EnableSearching", group.EnableSearching.Value ? "True" : "False"));
-
-        foreach (var entry in group.Entries)
-            el.Add(WriteEntry(entry));
-
-        foreach (var sub in group.Groups)
-            el.Add(WriteGroup(sub));
 
         return el;
     }
@@ -160,6 +226,9 @@ internal class KdbxXmlWriter
             new XElement("Tags", entry.Tags),
             WriteTimes(entry.Times)
         );
+        if (entry.QualityCheck is { } qualityCheckValue) el.Add(new XElement("QualityCheck", qualityCheckValue ? "True" : "False"));
+        if (entry.PreviousParentGroup is { } previousParentGroupValue) el.Add(new XElement("PreviousParentGroup", GuidToBase64(previousParentGroupValue)));
+        if (entry.CustomData.Count != 0) el.Add(WriteCustomData(entry.CustomData));
         if (entry.CustomIconUuid != Guid.Empty)
             el.Add(new XElement("CustomIconUUID", GuidToBase64(entry.CustomIconUuid)));
 
@@ -173,7 +242,8 @@ internal class KdbxXmlWriter
                 try
                 {
                     byte[] cipher = _ps.Process(plain);
-                    valEl = new XElement("Value", Convert.ToBase64String(cipher));
+                    try { valEl = new XElement("Value", Convert.ToBase64String(cipher)); }
+                    finally { CryptographicOperations.ZeroMemory(cipher); }
                 }
                 finally { CryptographicOperations.ZeroMemory(plain); }
                 valEl.SetAttributeValue("Protected", "True");
@@ -203,16 +273,6 @@ internal class KdbxXmlWriter
 
         el.Add(WriteAutoType(entry.AutoType));
 
-        // History — written after current entry's strings so the ProtectedStream
-        // keystream position matches the read path (document order).
-        if (entry.History.Count > 0)
-        {
-            var historyEl = new XElement("History");
-            foreach (var hist in entry.History)
-                historyEl.Add(WriteEntry(hist));
-            el.Add(historyEl);
-        }
-
         return el;
     }
 
@@ -237,16 +297,35 @@ internal class KdbxXmlWriter
 
     // ── Times ─────────────────────────────────────────────────────────────────
 
-    private XElement WriteTimes(Times times) =>
-        new("Times",
+    private XElement? WriteTimes(Times times)
+    {
+        if (times.ContainerAbsent) return null;
+        var el = new XElement("Times",
             new XElement("CreationTime", FormatDate(times.CreationTime)),
             new XElement("LastModificationTime", FormatDate(times.LastModificationTime)),
             new XElement("LastAccessTime", FormatDate(times.LastAccessTime)),
             new XElement("ExpiryTime", FormatDate(times.ExpiryTime)),
             new XElement("Expires", times.Expires ? "True" : "False"),
-            new XElement("UsageCount", times.UsageCount),
+            new XElement("UsageCount", times.UsageCount64),
             new XElement("LocationChanged", FormatDate(times.LocationChanged))
         );
+        if (times.PresentFields is { } fields)
+            el.Elements().Where(child => !fields.Contains(child.Name.LocalName)).Remove();
+        return el;
+    }
+
+    private XElement WriteCustomData(List<CustomDataItem> items)
+    {
+        var result = new XElement("CustomData");
+        foreach (var item in items)
+        {
+            _ct.ThrowIfCancellationRequested();
+            var el = new XElement("Item", new XElement("Key", item.Key), new XElement("Value", item.Value));
+            if (item.LastModificationTime is { } modified) el.Add(new XElement("LastModificationTime", FormatDate(modified)));
+            result.Add(el);
+        }
+        return result;
+    }
 
     // ── Binary pool ───────────────────────────────────────────────────────────
 
@@ -295,7 +374,7 @@ internal class KdbxXmlWriter
     {
         if (_isV4)
         {
-            long seconds = (long)(dt.ToUniversalTime() - KdbxV4Epoch).TotalSeconds;
+            long seconds = (dt.ToUniversalTime().Ticks - KdbxV4Epoch.Ticks) / TimeSpan.TicksPerSecond;
             byte[] buf = new byte[8];
             BinaryPrimitives.WriteInt64LittleEndian(buf, seconds);
             return Convert.ToBase64String(buf);

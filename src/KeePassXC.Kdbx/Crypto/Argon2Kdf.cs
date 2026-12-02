@@ -54,6 +54,9 @@ public class Argon2Kdf : IKdf
     /// </summary>
     public Argon2Type Type { get; }
 
+    /// <summary>Gets the Argon2 wire version (0x10 or 0x13).</summary>
+    public uint Version { get; }
+
     /// <summary>Initializes an Argon2id key derivation function with default resource limits.</summary>
     /// <param name="salt">The salt used for key derivation.</param>
     /// <param name="parallelism">The degree of parallelism.</param>
@@ -75,6 +78,10 @@ public class Argon2Kdf : IKdf
 
     /// <summary>Creates a KDF with explicit resource limits.</summary>
     public Argon2Kdf(byte[] salt, int parallelism, int memoryKib, int iterations, Argon2Type type, KdbxResourceLimits limits)
+        : this(salt, parallelism, memoryKib, iterations, type, 0x13, limits) { }
+
+    /// <summary>Creates a KDF with an exact Argon2 wire version and resource policy.</summary>
+    public Argon2Kdf(byte[] salt, int parallelism, int memoryKib, int iterations, Argon2Type type, uint version, KdbxResourceLimits limits)
     {
         ArgumentNullException.ThrowIfNull(limits);
         limits = limits.Snapshot();
@@ -91,6 +98,8 @@ public class Argon2Kdf : IKdf
             throw new ArgumentOutOfRangeException(nameof(iterations));
         if (type is not (Argon2Type.D or Argon2Type.Id))
             throw new ArgumentOutOfRangeException(nameof(type));
+        if (version is not (0x10 or 0x13)) throw new ArgumentOutOfRangeException(nameof(version));
+        Version = version;
         _salt = salt.ToArray();
         Parallelism = parallelism;
         MemoryKib = memoryKib;
@@ -124,7 +133,7 @@ public class Argon2Kdf : IKdf
             .WithParallelism(Parallelism)
             .WithMemoryAsKB(MemoryKib)
             .WithIterations(Iterations)
-            .WithVersion(Argon2Parameters.Version13)
+            .WithVersion((int)Version)
             .Build();
 
         var gen = new Argon2BytesGenerator();
@@ -142,6 +151,6 @@ public class Argon2Kdf : IKdf
         ["P"] = (uint)Parallelism,
         ["M"] = (ulong)(MemoryKib * 1024L), // stored as bytes in KDBX
         ["I"] = (ulong)Iterations,
-        ["V"] = (uint)0x13,
+        ["V"] = Version,
     });
 }

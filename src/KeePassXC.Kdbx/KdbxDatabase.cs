@@ -32,6 +32,9 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="InvalidOperationException">The database has not been created or opened.</exception>
     public Group RootGroup { get { EnsureActive(); return _data?.RootGroup ?? throw new InvalidOperationException("Database is not open."); } }
 
+    /// <summary>Gets the deletion tombstones stored in the database root.</summary>
+    public List<DeletedObject> DeletedObjects { get { EnsureActive(); return _data?.DeletedObjects ?? throw new InvalidOperationException("Database is not open."); } }
+
     private DatabaseData? _data;
 
     /// <summary>Gets or sets the resource policy for opening and saving databases.</summary>
@@ -249,7 +252,8 @@ public sealed class KdbxDatabase : IDisposable
         using var key = new CompositeKey(password);
         var db = new KdbxDatabase(key);
         db.Settings = settings ?? new KdbxSettings();
-        db.Version = db.Settings.Format == KdbxFormat.Kdbx4 ? new KdbxVersion(4, 1) : new KdbxVersion(3, 1);
+        db.Version = db.Settings.SaveVersionMode == KdbxSaveVersionMode.Explicit && db.Settings.TargetVersion is { } target
+            ? target : db.Settings.SaveVersionMode == KdbxSaveVersionMode.Latest ? KdbxFormatCapabilities.Latest : KdbxFormatCapabilities.ForGeneration(db.Settings.Format);
         db._data = new DatabaseData(new Metadata(), new Group { Name = "Root" });
         db.RootGroup.SetDatabase(db);
         return db;
@@ -277,7 +281,8 @@ public sealed class KdbxDatabase : IDisposable
         using var key = new CompositeKey(password, keyFile);
         var db = new KdbxDatabase(key);
         db.Settings = settings ?? new KdbxSettings();
-        db.Version = db.Settings.Format == KdbxFormat.Kdbx4 ? new KdbxVersion(4, 1) : new KdbxVersion(3, 1);
+        db.Version = db.Settings.SaveVersionMode == KdbxSaveVersionMode.Explicit && db.Settings.TargetVersion is { } target
+            ? target : db.Settings.SaveVersionMode == KdbxSaveVersionMode.Latest ? KdbxFormatCapabilities.Latest : KdbxFormatCapabilities.ForGeneration(db.Settings.Format);
         db._data = new DatabaseData(new Metadata(), new Group { Name = "Root" });
         db.RootGroup.SetDatabase(db);
         return db;
@@ -429,12 +434,28 @@ public sealed class KdbxDatabase : IDisposable
         await Task.Run(() => RunOperation(() => SaveTo(path, ct), ct)).ConfigureAwait(false);
     }
 
+    /// <summary>Returns the selected output wire version for the current model and settings.
+    /// Does not perform I/O. A selected version is not a guarantee of save compatibility.</summary>
+    public KdbxVersion GetTargetVersion()
+    {
+        EnsureActive();
+        return KdbxFormatCapabilities.Assess(this, ResourceLimits.Snapshot(), default).Target;
+    }
+
+    /// <summary>Returns stable, non-secret feature identifiers that prevent a compatible save.
+    /// This is a format preflight, not a guarantee of I/O success or complete XML fidelity.</summary>
+    public string[] GetSaveCompatibilityIssues()
+    {
+        EnsureActive();
+        return KdbxFormatCapabilities.Assess(this, ResourceLimits.Snapshot(), default).Issues;
+    }
+
     private string RequirePath() => FileInfo?.FullName ?? throw new InvalidOperationException("No file path set.");
 
     private void SaveTo(string path, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (HasUnsupportedContent || (_fileFingerprint is not null && Version.Major == 4 && Settings.Format == KdbxFormat.Kdbx3))
+        if (HasUnsupportedContent)
             throw new KdbxException(KdbxErrorCode.DataLossRisk);
         // The temporary file is on the same filesystem as the destination. Never delete the old
         // vault before replacement. Fail closed on filesystems that do not support replacement.
@@ -444,6 +465,7 @@ public sealed class KdbxDatabase : IDisposable
             (long)argon.MemoryKib * argon.Iterations > limits.MaxArgon2Work) ||
             Settings.Kdf is AesKdf aes && aes.Rounds > limits.MaxAesRounds)
             throw new KdbxException(KdbxErrorCode.ResourceLimit);
+        var target = KdbxFormatCapabilities.Assess(this, limits, ct).Target;
         var destination = new FileInfo(path);
         bool tracked = _fileFingerprint is not null && FileFingerprint.SamePath(destination.FullName, _fingerprintPath);
         void VerifyDestination()
@@ -461,7 +483,7 @@ public sealed class KdbxDatabase : IDisposable
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 created = true;
-                new KdbxWriter(this).WriteTo(stream, ct);
+                new KdbxWriter(this).WriteTo(stream, ct, target);
                 if (stream.Length > limits.MaxFileBytes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX output exceeds its size limit.");
                 stream.Flush(flushToDisk: true);
             }
@@ -479,7 +501,8 @@ public sealed class KdbxDatabase : IDisposable
             created = false;
             _fileFingerprint = fingerprint;
             _fingerprintPath = destination.FullName;
-            Version = Settings.Format == KdbxFormat.Kdbx4 ? new KdbxVersion(4, 1) : new KdbxVersion(3, 1);
+            Version = target;
+            Settings.Format = target.Major == 4 ? KdbxFormat.Kdbx4 : KdbxFormat.Kdbx3;
             FileInfo = destination;
             HasChanges = false;
         }
@@ -643,22 +666,83 @@ public sealed class KdbxDatabase : IDisposable
     {
         if (!IsRecycleBinEnabled() || Metadata.RecycleBinUuid == Guid.Empty)
             return null;
-        return FindGroup(Metadata.RecycleBinUuid, RootGroup);
+        var bin = FindGroup(Metadata.RecycleBinUuid, RootGroup);
+        return ReferenceEquals(bin, RootGroup) ? null : bin;
     }
 
     internal Group GetOrCreateRecycleBin()
     {
-        var bin = FindGroup(Metadata.RecycleBinUuid, RootGroup);
+        var bin = GetRecycleBin();
         if (bin != null) return bin;
 
+        if (Metadata.RecycleBinUuid == Guid.Empty || Metadata.RecycleBinUuid == RootGroup.Uuid)
+            Metadata.RecycleBinUuid = Guid.NewGuid();
+        Metadata.RecycleBinChanged = Times.UtcNowSeconds();
         bin = new Group
         {
             Uuid = Metadata.RecycleBinUuid,
             Name = "Recycle Bin",
             IsExpanded = false,
+            EnableAutoType = false,
+            EnableSearching = false,
         };
         RootGroup.AddGroup(bin);
         return bin;
+    }
+
+    internal bool IsInRecycleBin(Group? group)
+    {
+        var bin = GetRecycleBin();
+        if (bin is null) return false;
+        for (var current = group; current is not null; current = current.ParentGroup)
+            if (ReferenceEquals(current, bin)) return true;
+        return false;
+    }
+
+    internal bool CanRecordPreviousParent()
+    {
+        // Minimum-compatible mode must not introduce a new 4.1 requirement merely by moving an item.
+        if (Settings.SaveVersionMode == KdbxSaveVersionMode.MinimumCompatible) return false;
+        return KdbxFormatCapabilities.SupportsV41Features(KdbxFormatCapabilities.Select(this, new KdbxVersion(3, 1)));
+    }
+
+    internal Group ResolveRestoreDestination(Guid? previous, Group? destination, Group? moving)
+    {
+        if (destination is null)
+        {
+            destination = previous is { } uuid ? FindGroup(uuid, RootGroup) : null;
+            if (destination is null || IsInRecycleBin(destination) || ReferenceEquals(destination, moving) || moving?.IsAncestorOf(destination) == true)
+                destination = RootGroup;
+        }
+        if (!ReferenceEquals(destination.Database, this) || IsInRecycleBin(destination) || ReferenceEquals(destination, moving) || moving?.IsAncestorOf(destination) == true)
+            throw new InvalidOperationException("Invalid recycle-bin restoration destination.");
+        return destination;
+    }
+
+    internal void ClearDeletedGroupReferences(Guid uuid)
+    {
+        if (Metadata.RecycleBinUuid == uuid)
+        {
+            Metadata.RecycleBinUuid = Guid.Empty;
+            Metadata.RecycleBinChanged = Times.UtcNowSeconds();
+        }
+        if (Metadata.EntryTemplatesGroup == uuid)
+        {
+            Metadata.EntryTemplatesGroup = Guid.Empty;
+            Metadata.EntryTemplatesGroupChanged = Times.UtcNowSeconds();
+        }
+        if (Metadata.LastSelectedGroup == uuid) Metadata.LastSelectedGroup = Guid.Empty;
+        if (Metadata.LastTopVisibleGroup == uuid) Metadata.LastTopVisibleGroup = Guid.Empty;
+    }
+
+    internal void RecordDeleted(Guid uuid)
+    {
+        // KDBX 4 timestamps have whole-second resolution.
+        var now = DateTime.UtcNow;
+        now = new DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+        var existing = DeletedObjects.Find(item => item.Uuid == uuid);
+        if (existing is null) DeletedObjects.Add(new DeletedObject { Uuid = uuid, DeletionTime = now });
+        else existing.DeletionTime = now;
     }
 
     // ── Load wiring ───────────────────────────────────────────────────────────
