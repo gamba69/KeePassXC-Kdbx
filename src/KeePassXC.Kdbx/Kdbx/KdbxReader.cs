@@ -47,7 +47,7 @@ internal class KdbxReader
             {
                 throw new InvalidDataException("Invalid or excessive KDBX key derivation parameters.", ex);
             }
-            using var derived = DerivedKey.Derive(_db.Key, kdf, _ct, _db.ReportProgress);
+            using var derived = DerivedKey.Derive(_db.Key, kdf, _ct, _db.ReportProgress, header.IsVersion4 ? null : header.MasterSeed);
             _ct.ThrowIfCancellationRequested();
             _db.ReportProgress(KdbxOperationStage.ReadPayload, 0);
             using var encKey = new EncryptionKey(header.MasterSeed, derived);

@@ -31,7 +31,7 @@ public class KdbxVersionTests
         var settings = new KdbxSettings
         {
             Format = KdbxFormat.Kdbx3,
-            Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 100_000UL),
+            Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 256UL),
         };
         var db = KdbxDatabase.Create("pass", settings);
         Assert.Equal(new KdbxVersion(3, 1), db.Version);
@@ -42,7 +42,7 @@ public class KdbxVersionTests
     [Fact]
     public void Version_IsV4_AfterRoundTrip_V4()
     {
-        var writeDb = KdbxDatabase.Create("pass");
+        var writeDb = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
 
         using var ms = new MemoryStream();
         new KdbxWriter(writeDb).WriteTo(ms);
@@ -60,7 +60,7 @@ public class KdbxVersionTests
         var settings = new KdbxSettings
         {
             Format = KdbxFormat.Kdbx3,
-            Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 100_000UL),
+            Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 256UL),
         };
         var writeDb = KdbxDatabase.Create("pass", settings);
 

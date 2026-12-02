@@ -20,7 +20,7 @@ public class AutoTypeTests
 
     private static (KdbxDatabase db, Entry entry) MakeDbWithEntry()
     {
-        var db = KdbxDatabase.Create("pass");
+        var db = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         var entry = new Entry();
         db.RootGroup.AddEntry(entry);
         return (db, entry);

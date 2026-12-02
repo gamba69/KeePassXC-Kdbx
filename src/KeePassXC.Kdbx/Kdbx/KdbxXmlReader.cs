@@ -24,6 +24,7 @@ internal class KdbxXmlReader
     private int _binaryCount;
     private readonly HashSet<int> _presentIds = new();
     private readonly HashSet<int> _referencedIds = new();
+    private readonly PreservedContent _preserved = new();
     private readonly Queue<XElement> _protectedValues = new();
     private readonly IReadOnlyList<(bool IsProtected, byte[] Data)> _binaryPool; // V4: from inner header
 
@@ -44,6 +45,19 @@ internal class KdbxXmlReader
     }
 
     public void ReadFrom(Stream stream, Action? verifyEnd = null)
+    {
+        try { ReadCore(stream, verifyEnd); }
+        catch
+        {
+            // Failed reads never publish their model. The legacy pool is owned here;
+            // the V4 caller also wipes its inner-header pool on failure.
+            if (!_isV4) foreach (var binary in _pool) CryptographicOperations.ZeroMemory(binary.Data);
+            _preserved.Dispose();
+            throw;
+        }
+    }
+
+    private void ReadCore(Stream stream, Action? verifyEnd)
     {
         var settings = new XmlReaderSettings
         {
@@ -69,28 +83,36 @@ internal class KdbxXmlReader
         Group? root = null;
         bool rootSeen = false;
         var deleted = new List<DeletedObject>();
+        var documentLayout = new List<string?>();
         ReadContainer(reader, () =>
         {
+            if (TryExtension(reader, _preserved.Document, documentLayout)) return;
             if (Is(reader, "Meta") && meta is null && !rootSeen)
             {
-                var element = ReadFragment(reader);
+                var element = ReadMeta(reader);
+                ExtractMetaExtensions(element);
+                _preserved.NoteContainer(element, "MemoryProtection", element.Element("MemoryProtection") is not null);
                 Inspect(element);
                 VerifyHeaderHash(element);
-                if (!_isV4) _pool = ParseMetaBinaries(element);
                 meta = ParseMeta(element);
+                _preserved.Transfer(element, meta);
             }
             else if (Is(reader, "Root") && !rootSeen)
             {
                 rootSeen = true;
                 if (!_isV4 && meta is null) VerifyHeaderHash(null);
                 bool deletedSeen = false;
+                var rootLayout = new List<string?>();
                 ReadContainer(reader, () =>
                 {
+                    if (TryExtension(reader, _preserved.Root, rootLayout)) return;
                     if (Is(reader, "Group") && root is null) root = ReadGroup(reader);
                     else if (Is(reader, "DeletedObjects") && !deletedSeen)
                     {
                         deletedSeen = true;
+                        _preserved.NoteContainer(_preserved.Root, "DeletedObjects", true);
                         var element = ReadFragment(reader);
+                        if (!_preserved.CaptureNested(_preserved.Root, element, _ps, _ct)) _db.MarkUnsupportedContent();
                         Inspect(element);
                         foreach (var item in element.Elements("DeletedObject"))
                         {
@@ -100,16 +122,46 @@ internal class KdbxXmlReader
                         }
                     }
                     else IgnoreUnsupported(reader);
-                });
+                }, _preserved.Root);
+                _preserved.CaptureLayout(_preserved.Root, rootLayout);
             }
             else IgnoreUnsupported(reader);
-        });
+        }, _preserved.Document);
+        _preserved.CaptureLayout(_preserved.Document, documentLayout);
         while (!reader.EOF) reader.Read();
         // Never publish a partially authenticated model, including at the terminal block.
         verifyEnd?.Invoke();
         if (root is null) throw new InvalidDataException("Missing <Root><Group> element.");
-        if (!_presentIds.SetEquals(_referencedIds)) _db.MarkUnsupportedContent();
-        var data = new DatabaseData(meta ?? new Metadata(), root);
+        // A decimal, unqualified Ref in an opaque fragment is retained verbatim.
+        // Pin the complete original address space rather than guessing which objects
+        // the extension depends on. Missing/ambiguous references remain write barriers.
+        if (_preserved.OpaqueBinaryReferences.Count != 0)
+        {
+            if (!_preserved.OpaqueBinaryReferences.IsSubsetOf(_presentIds)) _db.MarkUnsupportedContent();
+            else
+            {
+                for (int id = 0; id < _pool.Count; id++)
+                {
+                    _ct.ThrowIfCancellationRequested();
+                    var binary = _pool[id];
+                    // Keep a private snapshot only when the mutable model also owns this array.
+                    _preserved.PinnedBinaries.Add((binary.IsProtected,
+                        _referencedIds.Contains(id) ? binary.Data.ToArray() : binary.Data));
+                }
+                _preserved.PinnedBinaryIds.UnionWith(_presentIds);
+            }
+        }
+        if (_preserved.PinnedBinaries.Count == 0)
+            foreach (int id in _presentIds.Order())
+            {
+                _ct.ThrowIfCancellationRequested();
+                if (!_referencedIds.Contains(id))
+                {
+                    var binary = _pool[id];
+                    _preserved.OrphanBinaries.Add(binary);
+                }
+            }
+        var data = new DatabaseData(meta ?? new Metadata(), root) { Preserved = _preserved };
         data.DeletedObjects.AddRange(deleted);
         _db.SetupLoadedData(data);
     }
@@ -118,13 +170,31 @@ internal class KdbxXmlReader
 
     // Container traversal always advances the guarded reader. Only individual XML
     // fragments are buffered, not the complete document or recursive group tree.
-    private void ReadContainer(XmlReader reader, Action readChild)
+    private void ReadContainer(XmlReader reader, Action readChild, object? owner = null)
     {
         if (reader.HasAttributes)
         {
             if (string.Equals(reader.GetAttribute("Protected"), "True", StringComparison.OrdinalIgnoreCase))
                 throw new NotSupportedException("Unsupported protected KDBX XML element.");
-            _db.MarkUnsupportedContent();
+            if (owner is null) _db.MarkUnsupportedContent();
+            else
+            {
+                var attributes = new XElement("Attributes");
+                if (reader.MoveToFirstAttribute())
+                {
+                    do
+                    {
+                        _ct.ThrowIfCancellationRequested();
+                        XName name = reader.Prefix == "xmlns" ? XNamespace.Xmlns + reader.LocalName :
+                            XName.Get(reader.LocalName, reader.NamespaceURI);
+                        // The default namespace declaration has a special LINQ-to-XML name.
+                        if (reader.Name == "xmlns") name = "xmlns";
+                        attributes.Add(new XAttribute(name, reader.Value));
+                    } while (reader.MoveToNextAttribute());
+                    reader.MoveToElement();
+                }
+                if (!_preserved.CaptureAttributes(owner, attributes)) _db.MarkUnsupportedContent();
+            }
         }
         bool empty = reader.IsEmptyElement;
         reader.Read();
@@ -140,6 +210,39 @@ internal class KdbxXmlReader
     }
 
     private static XElement ReadFragment(XmlReader reader) => (XElement)XNode.ReadFrom(reader);
+
+    private bool TryExtension(XmlReader reader, object owner, List<string?> layout, bool mixedChildren = false)
+    {
+        if (!PreservedContent.IsExtension(XName.Get(reader.LocalName, reader.NamespaceURI)))
+        {
+            layout.Add(mixedChildren && (reader.LocalName is "Entry" or "Group") ? "#child" : reader.LocalName);
+            return false;
+        }
+        layout.Add(null);
+        if (!_preserved.Add(owner, ReadFragment(reader), _ps, _ct)) _db.MarkUnsupportedContent();
+        return true;
+    }
+
+    private void ExtractMetaExtensions(XElement meta)
+    {
+        var layout = new List<string?>();
+        foreach (var child in meta.Elements().ToArray())
+        {
+            if (!PreservedContent.IsExtension(child.Name))
+            {
+                layout.Add(child.Name.LocalName);
+                // Do not advance a protected stream past a standard field that the
+                // metadata parser cannot interpret.
+                if (!_preserved.CaptureNested(meta, child, _ps, _ct)) _db.MarkUnsupportedContent();
+                InspectProtected(child, false);
+                continue;
+            }
+            layout.Add(null);
+            child.Remove();
+            if (!_preserved.Add(meta, child, _ps, _ct)) _db.MarkUnsupportedContent();
+        }
+        _preserved.CaptureLayout(meta, layout);
+    }
 
     private void IgnoreUnsupported(XmlReader reader)
     {
@@ -181,14 +284,23 @@ internal class KdbxXmlReader
     {
         var fields = new XElement("Group");
         var children = new List<object>();
+        var layout = new List<string?>();
         ReadContainer(reader, () =>
         {
+            if (TryExtension(reader, fields, layout, mixedChildren: true)) return;
             if (Is(reader, "Group")) children.Add(ReadGroup(reader));
             else if (Is(reader, "Entry")) children.Add(ReadEntry(reader));
-            else fields.Add(ReadFragment(reader));
-        });
+            else
+            {
+                var field = ReadFragment(reader);
+                if (!_preserved.CaptureNested(fields, field, _ps, _ct)) _db.MarkUnsupportedContent();
+                fields.Add(field);
+            }
+        }, fields);
+        _preserved.CaptureLayout(fields, layout);
         Inspect(fields);
         var group = ParseGroup(fields);
+        _preserved.Transfer(fields, group);
         foreach (var child in children)
         {
             if (child is Entry entry) group.AddEntry(entry);
@@ -265,36 +377,66 @@ internal class KdbxXmlReader
     // <Meta><Binaries><Binary ID="N" Compressed="True/False">base64data</Binary></Binaries></Meta>
     // V3 has no in-memory protection flag for binaries → IsProtected = false.
 
-    private List<(bool IsProtected, byte[] Data)> ParseMetaBinaries(XElement? metaEl)
+    private XElement ReadMeta(XmlReader reader)
     {
-        var pool = new List<(bool IsProtected, byte[] Data)>();
-        var binariesEl = metaEl?.Element("Binaries");
-        if (binariesEl == null) return pool;
-
-        foreach (var el in binariesEl.Elements("Binary"))
+        var meta = new XElement("Meta");
+        ReadContainer(reader, () =>
         {
-            var idAttr = el.Attribute("ID");
-            if (idAttr == null || !int.TryParse(idAttr.Value, out int id) || id < 0 || id >= _limits.MaxBinaries || !_presentIds.Add(id))
-                throw new InvalidDataException("Invalid or duplicate KDBX binary ID.");
-
-            byte[] data = DecodeBase64Bounded(el.Value);
-
-            bool compressed = el.Attribute("Compressed")?.Value
-                .Equals("True", StringComparison.OrdinalIgnoreCase) ?? false;
-            if (compressed)
+            if (!_isV4 && Is(reader, "Binaries"))
             {
-                byte[] encoded = data;
-                try { data = Decompress(encoded); }
-                finally { CryptographicOperations.ZeroMemory(encoded); }
+                if (meta.Element("Binaries") is not null)
+                    throw new InvalidDataException("Duplicate KDBX binary pool.");
+                _preserved.NoteContainer(meta, "Binaries", true);
+                ReadMetaBinaries(reader);
+                // Keep the source layout token without retaining the encoded payload.
+                meta.Add(new XElement("Binaries"));
             }
-            ChargeBinary(data.Length);
+            else meta.Add(ReadFragment(reader));
+        }, meta);
+        return meta;
+    }
 
-            // Ensure pool has enough slots (IDs may not be contiguous in theory)
-            while (pool.Count <= id) pool.Add((false, []));
-            pool[id] = (false, data);
-        }
-
-        return pool;
+    private void ReadMetaBinaries(XmlReader reader)
+    {
+        ReadContainer(reader, () =>
+        {
+            if (!Is(reader, "Binary")) { IgnoreUnsupported(reader); return; }
+            if (!int.TryParse(reader.GetAttribute("ID"), out int id) || id < 0 || id >= _limits.MaxBinaries || !_presentIds.Add(id))
+                throw new InvalidDataException("Invalid or duplicate KDBX binary ID.");
+            string? compression = reader.GetAttribute("Compressed");
+            bool compressed = string.Equals(compression, "True", StringComparison.OrdinalIgnoreCase);
+            if (compression is not null && !compressed && !string.Equals(compression, "False", StringComparison.OrdinalIgnoreCase))
+                _db.MarkUnsupportedContent();
+            if (reader.MoveToFirstAttribute())
+            {
+                do
+                {
+                    if (reader.Name == "Protected" && string.Equals(reader.Value, "True", StringComparison.OrdinalIgnoreCase))
+                        throw new NotSupportedException("Unsupported protected KDBX XML element.");
+                    if (reader.NamespaceURI.Length != 0 || reader.Name is not ("ID" or "Compressed")) _db.MarkUnsupportedContent();
+                } while (reader.MoveToNextAttribute());
+                reader.MoveToElement();
+            }
+            using var encoded = new XmlBinaryReadStream(reader, _limits.MaxBinaryBytes, _ct);
+            byte[]? data = null;
+            try
+            {
+                int remaining = checked((int)(_limits.MaxBinaryBytes - _binaryBytes));
+                if (compressed)
+                {
+                    using (var gzip = new GZipStream(encoded, CompressionMode.Decompress, leaveOpen: true))
+                        data = BoundedInput.ReadToEnd(gzip, remaining, _ct);
+                    // Validate all base64, even if gzip stopped at its own end marker.
+                    BoundedInput.Copy(encoded, Stream.Null, _limits.MaxBinaryBytes, _ct);
+                }
+                else data = BoundedInput.ReadToEnd(encoded, remaining, _ct);
+                ChargeBinary(data.Length);
+                while (_pool.Count <= id) _pool.Add((false, []));
+                _pool[id] = (false, data);
+                data = null; // pool owns the completed attachment
+            }
+            finally { if (data is not null) CryptographicOperations.ZeroMemory(data); }
+        });
     }
 
     // ── Group (recursive, document order) ────────────────────────────────────
@@ -332,35 +474,61 @@ internal class KdbxXmlReader
         var binaries = new List<EntryBinary>();
         var history = new List<Entry>();
         bool historySeen = false;
+        var layout = new List<string?>();
         ReadContainer(reader, () =>
         {
+            if (TryExtension(reader, fields, layout)) return;
             if (Is(reader, "String"))
             {
                 var fragment = ReadFragment(reader);
+                string? decoded = null;
+                if (!_preserved.CaptureNested(fields, fragment, _ps, _ct, child =>
+                {
+                    if (child.Name != "Value" || !string.Equals((string?)child.Attribute("Protected"), "True", StringComparison.OrdinalIgnoreCase)) return;
+                    if (decoded is not null || child.HasElements || child.Nodes().Any(n => n is not XText))
+                        throw new InvalidDataException("Ambiguous protected string structure.");
+                    decoded = DecodeProtectedString(child);
+                })) _db.MarkUnsupportedContent();
                 Inspect(new XElement("Entry", fragment), true);
-                ReadString(fragment, strings);
+                layout[^1] = "String:" + (fragment.Element("Key")?.Value ?? "");
+                ReadString(fragment, strings, decoded);
                 if (_protectedValues.Count != 0) throw new InvalidDataException("Unprocessed protected KDBX fields.");
             }
             else if (Is(reader, "Binary"))
             {
                 var fragment = ReadFragment(reader);
+                if (!_preserved.CaptureNested(fields, fragment, _ps, _ct)) _db.MarkUnsupportedContent();
                 Inspect(new XElement("Entry", fragment));
+                layout[^1] = "Binary:" + (fragment.Element("Key")?.Value ?? "");
                 ReadBinary(fragment, binaries);
             }
             else if (Is(reader, "History") && !historySeen)
             {
                 historySeen = true;
+                var historyOwner = new object();
+                var historyLayout = new List<string?>();
                 ReadContainer(reader, () =>
                 {
+                    if (TryExtension(reader, historyOwner, historyLayout)) return;
                     if (Is(reader, "Entry")) history.Add(ReadEntry(reader));
                     else IgnoreUnsupported(reader);
-                });
+                }, historyOwner);
+                _preserved.CaptureHistory(fields, historyOwner, historyLayout);
             }
             else if (Is(reader, "History")) IgnoreUnsupported(reader);
-            else fields.Add(ReadFragment(reader));
-        });
+            else
+            {
+                var field = ReadFragment(reader);
+                if (!_preserved.CaptureNested(fields, field, _ps, _ct)) _db.MarkUnsupportedContent();
+                fields.Add(field);
+            }
+        }, fields);
+        _preserved.NoteContainer(fields, "History", historySeen);
+        _preserved.NoteContainer(fields, "AutoType", fields.Element("AutoType") is not null);
+        _preserved.CaptureLayout(fields, layout);
         Inspect(fields);
         var entry = ParseEntryFields(fields);
+        _preserved.Transfer(fields, entry);
         entry.Strings = strings;
         entry.Binaries = binaries;
         entry.History = history;
@@ -389,7 +557,7 @@ internal class KdbxXmlReader
         return entry;
     }
 
-    private void ReadString(XElement strEl, Dictionary<string, EntryString> strings)
+    private void ReadString(XElement strEl, Dictionary<string, EntryString> strings, string? decoded)
     {
         var key = strEl.Element("Key")?.Value ?? "";
         var valEl = strEl.Element("Value");
@@ -400,18 +568,23 @@ internal class KdbxXmlReader
         {
             if (!_protectedValues.TryDequeue(out var expected) || !ReferenceEquals(expected, valEl))
                 throw new InvalidDataException("Unsupported protected field order.");
-            byte[] cipher = Convert.FromBase64String(valEl.Value);
-            try
-            {
-                byte[] plain = _ps.Process(cipher);
-                try { value = new UTF8Encoding(false, true).GetString(plain); }
-                finally { CryptographicOperations.ZeroMemory(plain); }
-            }
-            finally { CryptographicOperations.ZeroMemory(cipher); }
+            value = decoded ?? throw new InvalidDataException("Unprocessed protected string.");
         }
         else value = valEl.Value;
         if (!strings.TryAdd(key, new EntryString { Value = value, Protected = isProtected }))
             throw new InvalidDataException("Duplicate KDBX entry field.");
+    }
+
+    private string DecodeProtectedString(XElement value)
+    {
+        byte[] cipher = Convert.FromBase64String(value.Value);
+        try
+        {
+            byte[] plain = _ps.Process(cipher);
+            try { return new UTF8Encoding(false, true).GetString(plain); }
+            finally { CryptographicOperations.ZeroMemory(plain); }
+        }
+        finally { CryptographicOperations.ZeroMemory(cipher); }
     }
 
     private void ReadBinary(XElement binEl, List<EntryBinary> binaries)
@@ -566,15 +739,6 @@ internal class KdbxXmlReader
         byte[] data = DecodeBase64Bounded(value);
         try { ChargeBinary(data.Length); return data; }
         catch { CryptographicOperations.ZeroMemory(data); throw; }
-    }
-
-    private byte[] Decompress(byte[] data)
-    {
-        using var input = new MemoryStream(data);
-        using var gzip = new GZipStream(input, CompressionMode.Decompress);
-        using var output = new SensitiveMemoryStream();
-        BoundedInput.Copy(gzip, output, checked((int)(_limits.MaxBinaryBytes - _binaryBytes)), _ct);
-        return output.ToArray();
     }
 
 }

@@ -25,7 +25,7 @@ public class SaveTests : IDisposable
     [Fact]
     public void SaveAs_CreatesFile()
     {
-        var db = KdbxDatabase.Create("pass");
+        var db = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         var path = TempFile();
 
         db.SaveAs(path);
@@ -37,7 +37,7 @@ public class SaveTests : IDisposable
     [Fact]
     public void SaveAs_ClearsHasChanges()
     {
-        var db = KdbxDatabase.Create("pass");
+        var db = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         db.RootGroup.AddEntry(new Entry { Title = "E" });
         Assert.True(db.HasChanges);
 
@@ -49,7 +49,7 @@ public class SaveTests : IDisposable
     [Fact]
     public void SaveAs_SetsFileInfo()
     {
-        var db = KdbxDatabase.Create("pass");
+        var db = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         var path = TempFile();
 
         db.SaveAs(path);
@@ -63,7 +63,7 @@ public class SaveTests : IDisposable
     {
         var path = TempFile();
 
-        var writeDb = KdbxDatabase.Create("hunter2");
+        var writeDb = KdbxDatabase.Create("hunter2", Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "SavedV4";
         var entry = new Entry();
         entry.Title = "GitHub";
@@ -105,7 +105,7 @@ public class SaveTests : IDisposable
     public void SaveAs_WrongPassword_Throws()
     {
         var path = TempFile();
-        KdbxDatabase.Create("correctpass").SaveAs(path);
+        KdbxDatabase.Create("correctpass", Helpers.FunctionalSettings()).SaveAs(path);
 
         Assert.ThrowsAny<Exception>(() => KdbxDatabase.Open(path, "wrongpass"));
     }
@@ -117,7 +117,7 @@ public class SaveTests : IDisposable
     {
         var path = TempFile();
 
-        var db = KdbxDatabase.Create("pass");
+        var db = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         db.Metadata.Name = "v1";
         db.SaveAs(path);
         long sizeV1 = new FileInfo(path).Length;
@@ -144,7 +144,7 @@ public class SaveTests : IDisposable
     {
         var path = TempFile();
 
-        var writeDb = KdbxDatabase.Create("pass");
+        var writeDb = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         for (int i = 0; i < 5; i++)
         {
             var e = new Entry();
@@ -166,7 +166,7 @@ public class SaveTests : IDisposable
     {
         var path = TempFile();
 
-        var writeDb = KdbxDatabase.Create("pass");
+        var writeDb = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         var sub = new Group { Name = "Work" };
         var entry = new Entry();
         entry.Title = "Laptop";

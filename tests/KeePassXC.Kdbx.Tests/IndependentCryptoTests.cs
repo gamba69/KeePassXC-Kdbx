@@ -29,6 +29,46 @@ public sealed class IndependentCryptoTests
         Assert.Equal(expected, Convert.ToHexString(kdf.Transform(Bytes(0, 32))));
     }
 
+    // Independent libargon2 vectors: 16 MiB, two passes, four lanes.
+    [Theory]
+    [InlineData(Argon2Type.D, 0x10u, "3C33D567AF55E0BCC669EEA1B7FCB0991FF32DF4A707D0104EA7D1D317311F4F")]
+    [InlineData(Argon2Type.D, 0x13u, "F3149E876DC054B94A06B3BC7AFADF9BE7640AAFB49B84E2F451B7A01D869085")]
+    [InlineData(Argon2Type.Id, 0x10u, "AF64DD7A90F475AF104F281E741072B8212FC1B8F942C399149CCA699BA0935B")]
+    [InlineData(Argon2Type.Id, 0x13u, "8CF1E4CFAE5031FA2D99AAF043032A8644E83225F92C3AE149A11FCEB8506AD0")]
+    public void Argon2MultilaneKnownAnswer(Argon2Type type, uint version, string expected)
+    {
+        var kdf = new Argon2Kdf("qa-vector-salt"u8.ToArray(), 4, 16384, 2, type, version, new KdbxResourceLimits());
+        Assert.Equal(expected, Convert.ToHexString(kdf.Transform(Bytes(0, 32))));
+    }
+
+    [Theory]
+    [InlineData(CipherAlgorithm.ChaCha20)]
+    [InlineData(CipherAlgorithm.Twofish256Cbc)]
+    public void CipherSpanAndArrayPathsAgreeAcrossBufferBoundaries(CipherAlgorithm algorithm)
+    {
+        byte[] plain = new byte[2 * 65536 + 17];
+        new Random(20261202).NextBytes(plain);
+        var cipher = new SymmetricCipher(algorithm, Bytes(0, 32), Bytes(0, algorithm == CipherAlgorithm.ChaCha20 ? 12 : 16));
+        using var first = new MemoryStream();
+        using (var encrypt = cipher.CreateEncryptingStream(first)) encrypt.Write(plain, 0, plain.Length);
+        using var second = new MemoryStream();
+        using (var encrypt = cipher.CreateEncryptingStream(second))
+        {
+            encrypt.Write(plain.AsSpan(0, 65537));
+            encrypt.Write(plain, 65537, 13);
+            encrypt.Write(plain.AsSpan(65550));
+        }
+        Assert.Equal(first.ToArray(), second.ToArray());
+        using var input = new MemoryStream(first.ToArray());
+        using var decrypt = cipher.CreateDecryptingStream(input);
+        byte[] recovered = new byte[plain.Length];
+        decrypt.ReadExactly(recovered.AsSpan(0, 65537));
+        decrypt.ReadExactly(recovered, 65537, 13);
+        decrypt.ReadExactly(recovered.AsSpan(65550));
+        Assert.Equal(-1, decrypt.ReadByte());
+        Assert.Equal(plain, recovered);
+    }
+
     [Theory]
     [InlineData(CipherAlgorithm.Aes128Cbc, "C6A13B37878F5B826F4F8162A1C8D87935D9DCDB829FEC3352E7BF10B84BE4A57B30464605F02A094C0AF7AD984F61FCD88434A5591DBC8FD9630812D3A27B87FCF365BF0FEF15719041E2E81607AABD")]
     [InlineData(CipherAlgorithm.Aes256Cbc, "F29000B62A499FD0A9F39A6ADD2E77809543B86FC046FA883A9446B82E47D12DA144FC255AAD45BF681D3A3773A325C293688F47DADBC9A6E1ADCAAE6A1E3BD7D80B6781DDACE16023AAF08C3268BBCF")]

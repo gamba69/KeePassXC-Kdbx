@@ -15,8 +15,8 @@ public class TimesTests
     private static Entry RoundTripEntry(Entry entry, KdbxFormat format = KdbxFormat.Kdbx4)
     {
         var settings = format == KdbxFormat.Kdbx4
-            ? new KdbxSettings { Format = KdbxFormat.Kdbx4 }
-            : new KdbxSettings { Format = KdbxFormat.Kdbx3, Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 100_000UL) };
+            ? Helpers.FunctionalSettings()
+            : new KdbxSettings { Format = KdbxFormat.Kdbx3, Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 256UL) };
 
         var writeDb = KdbxDatabase.Create("pass", settings);
         writeDb.RootGroup.AddEntry(entry);
@@ -33,8 +33,8 @@ public class TimesTests
     private static Group RoundTripGroup(Group group, KdbxFormat format = KdbxFormat.Kdbx4)
     {
         var settings = format == KdbxFormat.Kdbx4
-            ? new KdbxSettings { Format = KdbxFormat.Kdbx4 }
-            : new KdbxSettings { Format = KdbxFormat.Kdbx3, Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 100_000UL) };
+            ? Helpers.FunctionalSettings()
+            : new KdbxSettings { Format = KdbxFormat.Kdbx3, Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 256UL) };
 
         var writeDb = KdbxDatabase.Create("pass", settings);
         writeDb.RootGroup.AddGroup(group);

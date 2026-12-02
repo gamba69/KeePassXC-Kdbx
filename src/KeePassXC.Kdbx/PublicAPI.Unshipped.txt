@@ -188,3 +188,72 @@ KeePassXC.Kdbx.Entry.RestoreFromRecycleBin(KeePassXC.Kdbx.Group? destination = n
 KeePassXC.Kdbx.Entry.RestoreHistory(int index) -> void
 KeePassXC.Kdbx.Metadata.MaintenanceHistoryDays32.get -> uint?
 KeePassXC.Kdbx.Metadata.MaintenanceHistoryDays32.set -> void
+KeePassXC.Kdbx.KdbxDatabase.HasPreservedContent.get -> bool
+KeePassXC.Kdbx.KdbxDatabase.GetReferenceIssues() -> string![]!
+KeePassXC.Kdbx.KdbxCompatibilityPolicy
+KeePassXC.Kdbx.KdbxCompatibilityPolicy.Strict = 0 -> KeePassXC.Kdbx.KdbxCompatibilityPolicy
+KeePassXC.Kdbx.KdbxCompatibilityPolicy.Preserve = 1 -> KeePassXC.Kdbx.KdbxCompatibilityPolicy
+KeePassXC.Kdbx.KdbxCompatibilityPolicy.AllowDataLoss = 2 -> KeePassXC.Kdbx.KdbxCompatibilityPolicy
+KeePassXC.Kdbx.IKdbxExtensionHandler
+KeePassXC.Kdbx.IKdbxExtensionHandler.NamespaceUri.get -> string!
+KeePassXC.Kdbx.IKdbxExtensionHandler.LocalName.get -> string!
+KeePassXC.Kdbx.IKdbxExtensionHandler.CanPreserve(KeePassXC.Kdbx.KdbxVersion! source, KeePassXC.Kdbx.KdbxVersion! target) -> bool
+KeePassXC.Kdbx.KdbxSettings.CompatibilityPolicy.get -> KeePassXC.Kdbx.KdbxCompatibilityPolicy
+KeePassXC.Kdbx.KdbxSettings.CompatibilityPolicy.set -> void
+KeePassXC.Kdbx.KdbxSettings.ExtensionHandlers.get -> System.Collections.Generic.List<KeePassXC.Kdbx.IKdbxExtensionHandler!>!
+KeePassXC.Kdbx.KdbxCompatibilityIssue
+KeePassXC.Kdbx.KdbxCompatibilityIssue.Code.get -> string!
+KeePassXC.Kdbx.KdbxCompatibilityIssue.Severity.get -> string!
+KeePassXC.Kdbx.KdbxCompatibilityIssue.Location.get -> string!
+KeePassXC.Kdbx.KdbxCompatibilityIssue.SourceVersion.get -> KeePassXC.Kdbx.KdbxVersion!
+KeePassXC.Kdbx.KdbxCompatibilityIssue.TargetVersion.get -> KeePassXC.Kdbx.KdbxVersion!
+KeePassXC.Kdbx.KdbxCompatibilityIssue.CanPreserve.get -> bool
+KeePassXC.Kdbx.KdbxCompatibilityIssue.CanConvert.get -> bool
+KeePassXC.Kdbx.KdbxCompatibilityIssue.DataLossRisk.get -> bool
+KeePassXC.Kdbx.KdbxCompatibilityIssue.Resolution.get -> string!
+KeePassXC.Kdbx.KdbxDatabase.GetCompatibilityReport(bool exportWithDataLoss = false) -> KeePassXC.Kdbx.KdbxCompatibilityIssue![]!
+KeePassXC.Kdbx.KdbxDatabase.ExportWithDataLoss(string! path, bool acknowledgeDataLoss) -> void
+KeePassXC.Kdbx.KdbxCompatibilityIssue.OwnerUuid.get -> System.Guid?
+KeePassXC.Kdbx.IKdbxChallengeResponseProvider
+KeePassXC.Kdbx.IKdbxChallengeResponseProvider.TryRespond(System.ReadOnlySpan<byte> challenge, System.Span<byte> response, System.Threading.CancellationToken cancellationToken) -> bool
+KeePassXC.Kdbx.CompositeKey.AddChallengeResponse(KeePassXC.Kdbx.IKdbxChallengeResponseProvider! provider) -> KeePassXC.Kdbx.CompositeKey!
+static KeePassXC.Kdbx.KdbxDatabase.CreateWithKey(KeePassXC.Kdbx.CompositeKey! key, KeePassXC.Kdbx.KdbxSettings? settings = null) -> KeePassXC.Kdbx.KdbxDatabase!
+KeePassXC.Kdbx.KeyFileFormat.XmlV2 = 2 -> KeePassXC.Kdbx.KeyFileFormat
+KeePassXC.Kdbx.KeyFileFormat.Hex = 3 -> KeePassXC.Kdbx.KeyFileFormat
+KeePassXC.Kdbx.TotpAlgorithm
+KeePassXC.Kdbx.TotpAlgorithm.Sha1 = 0 -> KeePassXC.Kdbx.TotpAlgorithm
+KeePassXC.Kdbx.TotpAlgorithm.Sha256 = 1 -> KeePassXC.Kdbx.TotpAlgorithm
+KeePassXC.Kdbx.TotpAlgorithm.Sha512 = 2 -> KeePassXC.Kdbx.TotpAlgorithm
+KeePassXC.Kdbx.TotpCredential
+KeePassXC.Kdbx.TotpCredential.TotpCredential(string! secret, KeePassXC.Kdbx.TotpAlgorithm algorithm = KeePassXC.Kdbx.TotpAlgorithm.Sha1, int digits = 6, int period = 30, bool steam = false) -> void
+KeePassXC.Kdbx.TotpCredential.Algorithm.get -> KeePassXC.Kdbx.TotpAlgorithm
+KeePassXC.Kdbx.TotpCredential.Digits.get -> int
+KeePassXC.Kdbx.TotpCredential.Period.get -> int
+KeePassXC.Kdbx.TotpCredential.IsSteam.get -> bool
+static KeePassXC.Kdbx.TotpCredential.Read(KeePassXC.Kdbx.Entry! entry) -> KeePassXC.Kdbx.TotpCredential?
+static KeePassXC.Kdbx.TotpCredential.Parse(string! value) -> KeePassXC.Kdbx.TotpCredential!
+KeePassXC.Kdbx.TotpCredential.Generate(System.DateTimeOffset time) -> string!
+KeePassXC.Kdbx.TotpCredential.ToOtpAuthUri(string! issuer, string! account) -> string!
+KeePassXC.Kdbx.TotpCredential.WriteTo(KeePassXC.Kdbx.Entry! entry) -> void
+KeePassXC.Kdbx.PasskeyCredential
+KeePassXC.Kdbx.PasskeyCredential.PasskeyCredential(System.Collections.Generic.IReadOnlyDictionary<string!, KeePassXC.Kdbx.EntryString!>! fields) -> void
+KeePassXC.Kdbx.PasskeyCredential.RelyingParty.get -> string?
+KeePassXC.Kdbx.PasskeyCredential.UserName.get -> string?
+KeePassXC.Kdbx.PasskeyCredential.CredentialId.get -> string?
+KeePassXC.Kdbx.PasskeyCredential.UserHandle.get -> string?
+KeePassXC.Kdbx.PasskeyCredential.PrivateKeyPem.get -> string?
+KeePassXC.Kdbx.PasskeyCredential.BackupEligible.get -> string?
+KeePassXC.Kdbx.PasskeyCredential.BackupState.get -> string?
+KeePassXC.Kdbx.PasskeyCredential.HasRequiredMaterial.get -> bool
+static KeePassXC.Kdbx.PasskeyCredential.Read(KeePassXC.Kdbx.Entry! entry) -> KeePassXC.Kdbx.PasskeyCredential?
+KeePassXC.Kdbx.PasskeyCredential.CopyFields() -> System.Collections.Generic.Dictionary<string!, KeePassXC.Kdbx.EntryString!>!
+KeePassXC.Kdbx.PasskeyCredential.WriteTo(KeePassXC.Kdbx.Entry! entry) -> void
+KeePassXC.Kdbx.KeePassXcExtensionKind
+KeePassXC.Kdbx.KeePassXcExtensionKind.None = 0 -> KeePassXC.Kdbx.KeePassXcExtensionKind
+KeePassXC.Kdbx.KeePassXcExtensionKind.KeeShare = 1 -> KeePassXC.Kdbx.KeePassXcExtensionKind
+KeePassXC.Kdbx.KeePassXcExtensionKind.SshAgent = 2 -> KeePassXC.Kdbx.KeePassXcExtensionKind
+KeePassXC.Kdbx.KeePassXcExtensionKind.Browser = 4 -> KeePassXC.Kdbx.KeePassXcExtensionKind
+KeePassXC.Kdbx.KeePassXcExtensions
+static KeePassXC.Kdbx.KeePassXcExtensions.Detect(KeePassXC.Kdbx.Entry! entry) -> KeePassXC.Kdbx.KeePassXcExtensionKind
+static KeePassXC.Kdbx.KeePassXcExtensions.Detect(KeePassXC.Kdbx.Group! group) -> KeePassXC.Kdbx.KeePassXcExtensionKind
+static KeePassXC.Kdbx.KeePassXcExtensions.Detect(KeePassXC.Kdbx.Metadata! metadata) -> KeePassXC.Kdbx.KeePassXcExtensionKind

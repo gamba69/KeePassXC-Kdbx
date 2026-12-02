@@ -67,35 +67,26 @@ public class AesKdf : IKdf
         aes.Padding = PaddingMode.None;
         aes.Key = _seed;
 
-        var left = rawKey[..16];
-        var right = rawKey[16..];
-        var leftBuf = new byte[16];
-        var rightBuf = new byte[16];
-
-        var combined = new byte[32];
+        // ECB encrypts the two independent 16-byte halves in a single call.
+        // Keep separate input/output arrays so no provider-specific overlap behavior is needed.
+        var current = rawKey.ToArray();
+        var next = new byte[32];
         try
         {
             using var encryptor = aes.CreateEncryptor();
             for (ulong i = 0; i < Rounds; i++)
             {
                 if ((i & 1023UL) == 0) ct.ThrowIfCancellationRequested();
-                encryptor.TransformBlock(left, 0, 16, leftBuf, 0);
-                encryptor.TransformBlock(right, 0, 16, rightBuf, 0);
-                (left, leftBuf) = (leftBuf, left);
-                (right, rightBuf) = (rightBuf, right);
+                encryptor.TransformBlock(current, 0, 32, next, 0);
+                (current, next) = (next, current);
             }
             ct.ThrowIfCancellationRequested();
-            left.CopyTo(combined, 0);
-            right.CopyTo(combined, 16);
-            return SHA256.HashData(combined);
+            return SHA256.HashData(current);
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(combined);
-            CryptographicOperations.ZeroMemory(left);
-            CryptographicOperations.ZeroMemory(right);
-            CryptographicOperations.ZeroMemory(leftBuf);
-            CryptographicOperations.ZeroMemory(rightBuf);
+            CryptographicOperations.ZeroMemory(current);
+            CryptographicOperations.ZeroMemory(next);
         }
     }
 

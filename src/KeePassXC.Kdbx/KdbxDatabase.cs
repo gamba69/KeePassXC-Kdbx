@@ -37,6 +37,11 @@ public sealed class KdbxDatabase : IDisposable
 
     private DatabaseData? _data;
 
+    internal PreservedContent Preserved => _data?.Preserved ?? throw new InvalidOperationException("Database is not open.");
+
+    /// <summary>Whether the database contains opaque extensions or unreferenced binaries retained for same-version saves.</summary>
+    public bool HasPreservedContent { get { EnsureActive(); return _data?.Preserved.Any ?? false; } }
+
     /// <summary>Gets or sets the resource policy for opening and saving databases.</summary>
     public KdbxResourceLimits ResourceLimits { get; set; } = new();
 
@@ -250,13 +255,7 @@ public sealed class KdbxDatabase : IDisposable
     public static KdbxDatabase Create(string password, KdbxSettings? settings)
     {
         using var key = new CompositeKey(password);
-        var db = new KdbxDatabase(key);
-        db.Settings = settings ?? new KdbxSettings();
-        db.Version = db.Settings.SaveVersionMode == KdbxSaveVersionMode.Explicit && db.Settings.TargetVersion is { } target
-            ? target : db.Settings.SaveVersionMode == KdbxSaveVersionMode.Latest ? KdbxFormatCapabilities.Latest : KdbxFormatCapabilities.ForGeneration(db.Settings.Format);
-        db._data = new DatabaseData(new Metadata(), new Group { Name = "Root" });
-        db.RootGroup.SetDatabase(db);
-        return db;
+        return CreateWithKey(key, settings);
     }
 
     /// <summary>
@@ -279,6 +278,15 @@ public sealed class KdbxDatabase : IDisposable
     public static KdbxDatabase Create(string password, string keyFile, KdbxSettings? settings)
     {
         using var key = new CompositeKey(password, keyFile);
+        return CreateWithKey(key, settings);
+    }
+
+    /// <summary>Creates a new database with an independently copied composite key and borrowed challenge providers.</summary>
+    /// <param name="key">Caller-owned composite key.</param>
+    /// <param name="settings">Optional database settings.</param>
+    /// <returns>The initialized database.</returns>
+    public static KdbxDatabase CreateWithKey(CompositeKey key, KdbxSettings? settings = null)
+    {
         var db = new KdbxDatabase(key);
         db.Settings = settings ?? new KdbxSettings();
         db.Version = db.Settings.SaveVersionMode == KdbxSaveVersionMode.Explicit && db.Settings.TargetVersion is { } target
@@ -450,9 +458,65 @@ public sealed class KdbxDatabase : IDisposable
         return KdbxFormatCapabilities.Assess(this, ResourceLimits.Snapshot(), default).Issues;
     }
 
+    /// <summary>Returns stable advisory reference-integrity codes without changing database data.
+    /// Historical and UI references may legitimately be stale; these diagnostics do not automatically block saving.
+    /// Binary references and invalid live identifiers remain subject to mandatory format validation.</summary>
+    public string[] GetReferenceIssues()
+    {
+        EnsureActive();
+        return ReferenceIntegrity.Inspect(this, ResourceLimits.Snapshot(), default);
+    }
+
+    /// <summary>Returns a structured compatibility preflight without exposing secret values.
+    /// For an export preview, retained opaque XML and pool data are explicitly identified as omitted.
+    /// This is not a guarantee of successful I/O.</summary>
+    public KdbxCompatibilityIssue[] GetCompatibilityReport(bool exportWithDataLoss = false)
+    {
+        EnsureActive();
+        using var projection = exportWithDataLoss ? new PreservedContent() : null;
+        var (target, issues) = KdbxFormatCapabilities.Assess(this, ResourceLimits.Snapshot(), default, projection);
+        var report = new List<KdbxCompatibilityIssue>();
+        foreach (string code in issues)
+            report.Add(new(code, "Error", code.Split('.')[0], Version, target, false, false,
+                code.StartsWith("Content.", StringComparison.Ordinal) || code.StartsWith("Header.", StringComparison.Ordinal),
+                "Resolve the incompatibility before writing."));
+        if (exportWithDataLoss && (Settings.CompatibilityPolicy != KdbxCompatibilityPolicy.AllowDataLoss || !KdbxFormatCapabilities.CanWrite(Version)))
+            report.Add(new("Export.NotPermitted", "Error", "Export", Version, target, false, false, true, "Select AllowDataLoss on a supported source version."));
+        if (Preserved.HasOpaqueXml)
+            report.Add(new(exportWithDataLoss ? "Export.OpaqueXmlOmitted" : "Content.OpaqueXml", exportWithDataLoss ? "Warning" : "Info",
+                "XML", Version, target, !exportWithDataLoss && issues.Length == 0, !exportWithDataLoss && issues.Length == 0,
+                exportWithDataLoss || issues.Length != 0, exportWithDataLoss ? "Opaque XML extensions will not be exported." : "Preserve the source version or use a trusted compatibility declaration."));
+        foreach (var (location, uuid) in Preserved.OpaqueModelOwners().Distinct())
+            report.Add(new(exportWithDataLoss ? "Export.OpaqueOwnerOmitted" : "Content.OpaqueOwner", exportWithDataLoss ? "Warning" : "Info",
+                location, Version, target, !exportWithDataLoss && issues.Length == 0, !exportWithDataLoss && issues.Length == 0,
+                exportWithDataLoss || issues.Length != 0, exportWithDataLoss ? "Opaque content of this owner will be omitted." : "Keep the opaque owner and its anchors.", uuid));
+        if (exportWithDataLoss)
+            report.Add(new("Export.TypedProjection", "Warning", "XML", Version, target, false, issues.Length == 0, true,
+                "Only the typed model is exported; optional presence and opaque layout metadata can be normalized."));
+        if (Preserved.RetainedBinaryCount != 0)
+            report.Add(new(exportWithDataLoss ? "Export.RetainedBinariesOmitted" : "Content.RetainedBinaries", exportWithDataLoss ? "Warning" : "Info",
+                "BinaryPool", Version, target, !exportWithDataLoss && issues.Length == 0, !exportWithDataLoss && issues.Length == 0,
+                exportWithDataLoss || issues.Length != 0, exportWithDataLoss ? "Unreferenced or pinned pool data not in the typed model will not be exported." : "Keep the source version."));
+        return report.ToArray();
+    }
+
+    /// <summary>Exports only the typed model into a new encrypted file. Requires AllowDataLoss and explicit acknowledgment
+    /// after inspecting GetCompatibilityReport(true). Unsupported or ambiguous input, unknown cryptographic headers,
+    /// invalid typed content and existing destinations are refused. The original database state is not changed.</summary>
+    public void ExportWithDataLoss(string path, bool acknowledgeDataLoss)
+    {
+        RunOperation(() =>
+        {
+            if (!acknowledgeDataLoss || Settings.CompatibilityPolicy != KdbxCompatibilityPolicy.AllowDataLoss ||
+                !KdbxFormatCapabilities.CanWrite(Version)) throw new KdbxException(KdbxErrorCode.DataLossRisk);
+            using var projection = new PreservedContent();
+            SaveTo(path, CancellationToken.None, projection);
+        });
+    }
+
     private string RequirePath() => FileInfo?.FullName ?? throw new InvalidOperationException("No file path set.");
 
-    private void SaveTo(string path, CancellationToken ct)
+    private void SaveTo(string path, CancellationToken ct, PreservedContent? projection = null)
     {
         ct.ThrowIfCancellationRequested();
         if (HasUnsupportedContent)
@@ -465,9 +529,12 @@ public sealed class KdbxDatabase : IDisposable
             (long)argon.MemoryKib * argon.Iterations > limits.MaxArgon2Work) ||
             Settings.Kdf is AesKdf aes && aes.Rounds > limits.MaxAesRounds)
             throw new KdbxException(KdbxErrorCode.ResourceLimit);
-        var target = KdbxFormatCapabilities.Assess(this, limits, ct).Target;
+        var target = KdbxFormatCapabilities.Assess(this, limits, ct, projection).Target;
         var destination = new FileInfo(path);
-        bool tracked = _fileFingerprint is not null && FileFingerprint.SamePath(destination.FullName, _fingerprintPath);
+        if (projection is not null && (FileInfo is not null && FileFingerprint.SamePath(destination.FullName, FileInfo.FullName) ||
+            _fingerprintPath is not null && FileFingerprint.SamePath(destination.FullName, _fingerprintPath)))
+            throw new KdbxException(KdbxErrorCode.Conflict);
+        bool tracked = projection is null && _fileFingerprint is not null && FileFingerprint.SamePath(destination.FullName, _fingerprintPath);
         void VerifyDestination()
         {
             if (tracked) FileFingerprint.RequireMatch(destination.FullName, _fileFingerprint!, limits.MaxFileBytes, ct);
@@ -483,7 +550,7 @@ public sealed class KdbxDatabase : IDisposable
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 created = true;
-                new KdbxWriter(this).WriteTo(stream, ct, target);
+                new KdbxWriter(this, projection).WriteTo(stream, ct, target);
                 if (stream.Length > limits.MaxFileBytes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX output exceeds its size limit.");
                 stream.Flush(flushToDisk: true);
             }
@@ -499,6 +566,7 @@ public sealed class KdbxDatabase : IDisposable
                 else File.Move(temporary, destination.FullName);
             }
             created = false;
+            if (projection is not null) return;
             _fileFingerprint = fingerprint;
             _fingerprintPath = destination.FullName;
             Version = target;
@@ -550,6 +618,7 @@ public sealed class KdbxDatabase : IDisposable
     // Detached model objects remain caller-owned; never overwrite their arrays or managed strings.
     private static void Detach(DatabaseData data)
     {
+        data.Preserved.Dispose();
         var pending = new Stack<Group>();
         var seen = new HashSet<Group>(ReferenceEqualityComparer.Instance);
         pending.Push(data.RootGroup);

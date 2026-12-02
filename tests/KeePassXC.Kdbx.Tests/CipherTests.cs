@@ -18,11 +18,7 @@ public class CipherTests
         return readDb;
     }
 
-    private static KdbxSettings V4(CipherAlgorithm cipher) => new()
-    {
-        Format = KdbxFormat.Kdbx4,
-        Cipher = cipher,
-    };
+    private static KdbxSettings V4(CipherAlgorithm cipher) => Helpers.FunctionalSettings(cipher);
 
     private static KdbxSettings V3(CipherAlgorithm cipher,
                                 ProtectedStreamAlgorithm inner = ProtectedStreamAlgorithm.ChaCha20) => new()
@@ -30,7 +26,7 @@ public class CipherTests
                                     Format = KdbxFormat.Kdbx3,
                                     Cipher = cipher,
                                     InnerStreamAlgorithm = inner,
-                                    Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 100_000UL),
+                                    Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 256UL),
                                 };
 
     // ── AES-256-CBC ───────────────────────────────────────────────────────────

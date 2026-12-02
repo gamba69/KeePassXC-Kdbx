@@ -12,10 +12,12 @@ internal class KdbxWriter
 {
 
     private readonly KdbxDatabase _db;
+    private readonly PreservedContent _preserved;
 
-    public KdbxWriter(KdbxDatabase db)
+    public KdbxWriter(KdbxDatabase db, PreservedContent? projection = null)
     {
         _db = db;
+        _preserved = projection ?? db.Preserved;
     }
 
     public void WriteTo(Stream stream, CancellationToken ct = default, KdbxVersion? selectedVersion = null)
@@ -23,7 +25,7 @@ internal class KdbxWriter
         ct.ThrowIfCancellationRequested();
         var limits = _db.ResourceLimits.Snapshot();
         stream = new BudgetWriteStream(stream, limits.MaxFileBytes, ct, bytes => _db.ReportProgress(KdbxOperationStage.WriteFile, bytes));
-        var assessment = KdbxFormatCapabilities.Assess(_db, limits, ct);
+        var assessment = KdbxFormatCapabilities.Assess(_db, limits, ct, _preserved);
         var target = assessment.Target;
         if (selectedVersion is not null && selectedVersion != target)
             throw new KdbxException(KdbxErrorCode.Conflict);
@@ -35,13 +37,13 @@ internal class KdbxWriter
             throw new NotSupportedException("Unsupported cryptographic setting.");
         if (assessment.Issues.Length != 0) throw new KdbxException(KdbxErrorCode.DataLossRisk);
         var header = _db.Settings.ToHeader(limits, target);
-        WriteModelValidation.Validate(_db, limits, ct, target);
+        WriteModelValidation.Validate(_db, limits, ct, target, _preserved);
         var psKey = RandomNumberGenerator.GetBytes(_db.Settings.InnerStreamAlgorithm == ProtectedStreamAlgorithm.Salsa20 ? 32 : 64);
         try
         {
             var ps = new ProtectedStream(_db.Settings.InnerStreamAlgorithm, psKey);
             var kdf = header.CreateKdf(limits);
-            using var derived = DerivedKey.Derive(_db.Key, kdf, ct, _db.ReportProgress);
+            using var derived = DerivedKey.Derive(_db.Key, kdf, ct, _db.ReportProgress, header.IsVersion4 ? null : header.MasterSeed);
             ct.ThrowIfCancellationRequested();
             using var encKey = new EncryptionKey(header.MasterSeed, derived);
             if (header.IsVersion4) WriteV4(stream, header, encKey, ps, limits, ct);
@@ -77,7 +79,7 @@ internal class KdbxWriter
         using var encrypted = cipher.CreateEncryptingStream(new LeaveOpenWriteStream(stream));
         encrypted.Write(header.StreamStartBytes!);
         using var blocks = new BlockWriteStream(encrypted, null, limits, ct);
-        var xmlWriter = new KdbxXmlWriter(_db, ps, isV4: false, ct, headerHash);
+        var xmlWriter = new KdbxXmlWriter(_db, ps, isV4: false, ct, headerHash, _preserved);
         WritePayload(blocks, header.IsCompressed, limits, ct, payload => xmlWriter.WriteTo(payload, limits, ct));
         blocks.Complete();
     }
@@ -95,14 +97,14 @@ internal class KdbxWriter
         stream.Write(headerBytes);
         stream.Write(SHA256.HashData(headerBytes));
         stream.Write(BlockAuthentication.Header(headerBytes, encKey.GetHmacKey()));
-        var xmlWriter = new KdbxXmlWriter(_db, ps, isV4: true, ct);
+        var xmlWriter = new KdbxXmlWriter(_db, ps, isV4: true, ct, preserved: _preserved);
         using var blocks = new BlockWriteStream(stream, encKey.GetHmacKey(), limits, ct);
         var cipher = header.CreateCipher(encKey.GetKey());
         using (var encrypted = cipher.CreateEncryptingStream(new LeaveOpenWriteStream(blocks)))
         {
             WritePayload(encrypted, header.IsCompressed, limits, ct, payload =>
             {
-                WriteInnerHeader(payload, ps.Algorithm, ps.Key, xmlWriter.BinaryPool);
+                WriteInnerHeader(payload, ps.Algorithm, ps.Key, xmlWriter.BinaryPool, ct);
                 xmlWriter.WriteTo(payload, limits, ct);
             });
         }
@@ -130,7 +132,7 @@ internal class KdbxWriter
     // 0x03 = Binary  →  [flags (1)][data]  (flags bit0 = isProtected, we write 0x00)
     // 0x00 = EndOfHeader
 
-    private static void WriteInnerHeader(Stream output, ProtectedStreamAlgorithm algo, byte[] key, IReadOnlyList<(bool IsProtected, byte[] Data)> binaries)
+    private static void WriteInnerHeader(Stream output, ProtectedStreamAlgorithm algo, byte[] key, IReadOnlyList<(bool IsProtected, byte[] Data)> binaries, CancellationToken ct)
     {
         var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
 
@@ -153,7 +155,13 @@ internal class KdbxWriter
             writer.Write((byte)0x03);
             writer.Write(checked((uint)data.Length + 1));
             writer.Write(isProtected ? (byte)0x01 : (byte)0x00);
-            writer.Write(data);
+            for (int offset = 0; offset < data.Length;)
+            {
+                ct.ThrowIfCancellationRequested();
+                int count = Math.Min(64 * 1024, data.Length - offset);
+                writer.Write(data, offset, count);
+                offset += count;
+            }
         }
 
         // 0x00: EndOfHeader

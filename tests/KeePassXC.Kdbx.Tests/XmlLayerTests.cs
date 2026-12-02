@@ -5,7 +5,8 @@ using KeePassXC.Kdbx;
 
 namespace KeePassXC.Kdbx.Tests;
 
-public class XmlLayerTests
+[Collection("External encrypted fixtures")]
+public class XmlLayerTests(ExternalEncryptedFixtures fixtures)
 {
 
     // ── Reading Meta from a real V4 file ──────────────────────────────────────
@@ -13,7 +14,7 @@ public class XmlLayerTests
     [Fact]
     public void XmlReader_ParsesMeta()
     {
-        var db = KdbxDatabase.Open(Helpers.Rsc("SimplePasswordV4.kdbx"), "password123");
+        var db = fixtures.V4;
 
         Assert.NotEmpty(db.Metadata.Name);
         Assert.True(db.Metadata.ProtectPassword);
@@ -24,7 +25,7 @@ public class XmlLayerTests
     [Fact]
     public void XmlReader_ParsesEntries()
     {
-        var db = KdbxDatabase.Open(Helpers.Rsc("SimplePasswordV4.kdbx"), "password123");
+        var db = fixtures.V4;
 
         var entries = new List<Entry>();
         Helpers.CollectEntries(db.RootGroup, entries);
@@ -39,7 +40,7 @@ public class XmlLayerTests
     [Fact]
     public void XmlRoundTrip()
     {
-        var writeDb = KdbxDatabase.Create("testpass", new KdbxSettings { Format = KdbxFormat.Kdbx4 });
+        var writeDb = KdbxDatabase.Create("testpass", Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "MyDatabase";
         writeDb.Metadata.ProtectPassword = true;
 

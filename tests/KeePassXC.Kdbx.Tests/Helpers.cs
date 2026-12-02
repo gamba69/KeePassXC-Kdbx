@@ -7,6 +7,14 @@ namespace KeePassXC.Kdbx.Tests;
 internal static class Helpers
 {
 
+    // Synthetic functional fixtures only. Never use these settings for real credentials.
+    // Exercise the same Argon2id serialization/derivation path without production work factors.
+    internal static KdbxSettings FunctionalSettings(CipherAlgorithm cipher = CipherAlgorithm.ChaCha20) => new()
+    {
+        Cipher = cipher,
+        Kdf = new Argon2Kdf(new byte[32], 2, 1024, 2, Argon2Type.Id)
+    };
+
     // Path to test resource files
     public static string Rsc(string name) =>
         Path.Combine(AppContext.BaseDirectory, "rsc", name);

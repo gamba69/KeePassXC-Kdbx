@@ -421,7 +421,7 @@ public sealed class QualityAssuranceTests
         {
             string path = Path.Combine(dir, "vault.kdbx");
             string? results = Environment.GetEnvironmentVariable("KDBX_QA_RESULTS");
-            var report = new StringBuilder("cipher,format,compressed,attachment_bytes,iteration,file_bytes,save_ms,open_ms,thread_allocated_bytes,working_set_bytes,process_peak_working_set_bytes\n");
+            var report = new StringBuilder("cipher,format,compressed,attachment_bytes,iteration,file_bytes,save_ms,open_ms,thread_allocated_bytes,working_set_bytes,process_peak_working_set_bytes,total_allocated_bytes,gc0,gc1,gc2,heap_after_last_gc_bytes,loh_after_last_gc_bytes\n");
             foreach (int size in Full ? (format == KdbxFormat.Kdbx3 ? new[] { 1, 16 } : new[] { 1, 16, 64 }) : new[] { 1 })
             {
                 byte[] attachment = new byte[size * 1024 * 1024];
@@ -432,6 +432,8 @@ public sealed class QualityAssuranceTests
                     var entry = new Entry { Title = "QA", Password = "synthetic" };
                     entry.Binaries.Add(new EntryBinary { Name = "qa.bin", Data = attachment });
                     db.RootGroup.AddEntry(entry);
+                    long allBefore = GC.GetTotalAllocatedBytes(precise: true);
+                    int gc0 = GC.CollectionCount(0), gc1 = GC.CollectionCount(1), gc2 = GC.CollectionCount(2);
                     long before = GC.GetAllocatedBytesForCurrentThread();
                     var timer = Stopwatch.StartNew();
                     db.SaveAs(path);
@@ -440,9 +442,13 @@ public sealed class QualityAssuranceTests
                     using var read = KdbxDatabase.Open(path, "qa-password");
                     double open = timer.Elapsed.TotalMilliseconds;
                     long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                    long allAllocated = GC.GetTotalAllocatedBytes(precise: true) - allBefore;
+                    var memory = GC.GetGCMemoryInfo();
+                    long loh = memory.GenerationInfo.Length > 3 ? memory.GenerationInfo[3].SizeAfterBytes : 0;
+                    int collections0 = GC.CollectionCount(0) - gc0, collections1 = GC.CollectionCount(1) - gc1, collections2 = GC.CollectionCount(2) - gc2;
                     Assert.Equal(attachment, read.RootGroup.Entries.Single().Binaries.Single().Data);
                     using var process = Process.GetCurrentProcess();
-                    report.AppendLine(FormattableString.Invariant($"{cipher},{format},{compress},{attachment.Length},{i},{new FileInfo(path).Length},{save:F3},{open:F3},{allocated},{process.WorkingSet64},{process.PeakWorkingSet64}"));
+                    report.AppendLine(FormattableString.Invariant($"{cipher},{format},{compress},{attachment.Length},{i},{new FileInfo(path).Length},{save:F3},{open:F3},{allocated},{process.WorkingSet64},{process.PeakWorkingSet64},{allAllocated},{collections0},{collections1},{collections2},{memory.HeapSizeBytes},{loh}"));
                     File.Delete(path);
                 }
             }

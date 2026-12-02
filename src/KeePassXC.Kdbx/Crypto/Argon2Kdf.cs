@@ -136,7 +136,14 @@ public class Argon2Kdf : IKdf
             .WithVersion((int)Version)
             .Build();
 
-        var gen = new Argon2BytesGenerator();
+        // Bouncy Castle's parameterless generator processes lanes serially.
+        // Use its own synchronized parallel implementation only for substantial work.
+        // An explicit scheduler avoids inheriting a UI or limited-concurrency caller scheduler.
+        // The existing KDF lease remains held until every lane has finished.
+        var gen = Parallelism > 1 && MemoryKib >= 16 * 1024 && Environment.ProcessorCount > 1
+            ? new Argon2BytesGenerator(new TaskFactory(CancellationToken.None,
+                TaskCreationOptions.DenyChildAttach, TaskContinuationOptions.None, TaskScheduler.Default))
+            : new Argon2BytesGenerator();
         gen.Init(parameters);
 
         byte[] result = new byte[32];

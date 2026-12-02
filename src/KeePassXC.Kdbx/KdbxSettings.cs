@@ -47,6 +47,12 @@ public class KdbxSettings
     /// <summary>Gets or sets the exact output version for Explicit mode.</summary>
     public KdbxVersion? TargetVersion { get; set; }
 
+    /// <summary>Gets or sets the compatibility policy. Strict is the default.</summary>
+    public KdbxCompatibilityPolicy CompatibilityPolicy { get; set; }
+
+    /// <summary>Gets the explicitly registered trusted extension compatibility declarations.</summary>
+    public List<IKdbxExtensionHandler> ExtensionHandlers { get; } = [];
+
     private byte[]? _publicCustomData;
 
     /// <summary>Gets or sets a defensive copy of the encoded public header Variant Dictionary (KDBX 4 only).
@@ -80,6 +86,7 @@ public class KdbxSettings
 
     internal bool HasLegacyHeaderComment => _legacyHeaderComment is not null;
     internal bool HasPublicCustomData => _publicCustomData is not null;
+    internal bool HasUnsupportedHeaderContent { get; private set; }
 
     // ── Internal helpers ──────────────────────────────────────────────────────
 
@@ -93,6 +100,7 @@ public class KdbxSettings
             Kdf = header.CreateKdf(limits),
             PublicCustomData = (header as KdbxHeader)?.PublicCustomData,
             LegacyHeaderComment = (header as KdbxHeader)?.LegacyComment,
+            HasUnsupportedHeaderContent = (header as KdbxHeader)?.HasUnsupportedContent == true,
         };
 
     // Validates the settings and builds a fresh KdbxHeader (new random MasterSeed, IV, etc.).

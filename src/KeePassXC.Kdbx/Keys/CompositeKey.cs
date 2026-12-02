@@ -14,12 +14,13 @@ namespace KeePassXC.Kdbx;
 /// </summary>
 /// <remarks>
 /// A composite key can contain password and key-file components. Components are combined in the
-/// order in which they are added.
+/// order in which they are added. Challenge-response providers are separate, borrowed components.
 /// </remarks>
 public class CompositeKey : IDisposable
 {
 
     private readonly List<byte[]> _components = [];
+    private readonly List<IKdbxChallengeResponseProvider> _providers = [];
     private readonly object _gate = new();
     private bool _disposed;
 
@@ -35,6 +36,7 @@ public class CompositeKey : IDisposable
             try
             {
                 foreach (var component in _components) copy._components.Add(component.ToArray());
+                copy._providers.AddRange(_providers);
                 return copy;
             }
             catch { copy.Dispose(); throw; }
@@ -123,12 +125,60 @@ public class CompositeKey : IDisposable
         }
     }
 
+    /// <summary>Registers a borrowed KeePassXC HMAC-SHA1 challenge-response provider, in challenge-component order.</summary>
+    /// <remarks>The provider must remain usable for the database lifetime and synchronize its own device access.</remarks>
+    /// <param name="provider">A provider for the hardware slot, not a static key component.</param>
+    /// <returns>This instance, for fluent composition.</returns>
+    public CompositeKey AddChallengeResponse(IKdbxChallengeResponseProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        lock (_gate)
+        {
+            EnsureActive();
+            if (_providers.Contains(provider)) throw new ArgumentException("Provider already registered.", nameof(provider));
+            _providers.Add(provider);
+            return this;
+        }
+    }
+
+    internal byte[] GetChallengeHash(byte[] seed, CancellationToken ct)
+    {
+        IKdbxChallengeResponseProvider[] providers;
+        lock (_gate)
+        {
+            EnsureActive();
+            providers = _providers.ToArray();
+        }
+        if (providers.Length == 0) return [];
+        if (seed.Length == 0) throw new KdbxException(KdbxErrorCode.Credential);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> response = stackalloc byte[20];
+        try
+        {
+            foreach (var provider in providers)
+            {
+                ct.ThrowIfCancellationRequested();
+                response.Clear();
+                bool success;
+                try { success = provider.TryRespond(seed, response, ct); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) { throw new KdbxException(KdbxErrorCode.Credential); }
+                ct.ThrowIfCancellationRequested();
+                if (!success) throw new KdbxException(KdbxErrorCode.Credential);
+                hash.AppendData(response);
+            }
+            return hash.GetHashAndReset();
+        }
+        finally { CryptographicOperations.ZeroMemory(response); }
+    }
+
     internal void Zeroize()
     {
         lock (_gate)
         {
             foreach (var c in _components) CryptographicOperations.ZeroMemory(c);
             _components.Clear();
+            _providers.Clear();
         }
     }
 
@@ -152,20 +202,21 @@ public class CompositeKey : IDisposable
         }
     }
 
-    internal byte[] GetRawKey()
+    internal byte[] GetRawKey(ReadOnlySpan<byte> challengeHash = default)
     {
         lock (_gate)
         {
             EnsureActive();
-            if (_components.Count == 0)
+            if (_components.Count == 0 && _providers.Count == 0 && challengeHash.IsEmpty)
                 throw KdbxFailure.MissingCredential();
-            var buffer = new byte[checked(_components.Count * 32)];
+            var buffer = new byte[checked(_components.Count * 32 + challengeHash.Length)];
             int offset = 0;
             foreach (var c in _components)
             {
                 c.CopyTo(buffer, offset);
                 offset += 32;
             }
+            challengeHash.CopyTo(buffer.AsSpan(offset));
             try { return SHA256.HashData(buffer); }
             finally { CryptographicOperations.ZeroMemory(buffer); }
         }
@@ -175,9 +226,7 @@ public class CompositeKey : IDisposable
     {
         // Key files can be arbitrary binary data; keep the input bounded before allocating.
         using var stream = File.OpenRead(path);
-        using var buffer = new SensitiveMemoryStream();
-        BoundedInput.Copy(stream, buffer, 16 * 1024 * 1024);
-        byte[] data = buffer.ToArray();
+        byte[] data = BoundedInput.ReadToEnd(stream, 16 * 1024 * 1024);
         try
         {
             if (TryParseXmlKeyFile(data, out var xmlKey)) return xmlKey!;
@@ -216,9 +265,12 @@ public class CompositeKey : IDisposable
             ?? throw new InvalidDataException("The KeePass XML key file does not contain key data.");
         var version = doc.Root.Element("Meta")?.Element("Version")?.Value.Trim();
 
+        if (version is not ("1.0" or "1.00" or "2.0" or "2.00"))
+            throw new InvalidDataException("Unsupported XML key-file version.");
+
         try
         {
-            key = version?.StartsWith("2.", StringComparison.Ordinal) == true
+            key = version.StartsWith("2.", StringComparison.Ordinal)
                 ? Convert.FromHexString(string.Concat(dataElement.Value.Where(c => !char.IsWhiteSpace(c))))
                 : Convert.FromBase64String(dataElement.Value.Trim());
         }
@@ -230,7 +282,7 @@ public class CompositeKey : IDisposable
         try
         {
             if (key.Length != 32) throw new InvalidDataException("A KeePass XML key file must contain a 32-byte key.");
-            if (version?.StartsWith("2.", StringComparison.Ordinal) == true) ValidateXmlV2Hash(dataElement, key);
+            if (version.StartsWith("2.", StringComparison.Ordinal)) ValidateXmlV2Hash(dataElement, key);
         }
         catch { CryptographicOperations.ZeroMemory(key); key = null; throw; }
 

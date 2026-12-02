@@ -54,8 +54,9 @@ public static class KdbxFormatCapabilities
     };
 
     // Stable, non-secret feature identifiers, never names or values from a vault.
-    internal static (KdbxVersion Target, string[] Issues) Assess(KdbxDatabase db, KdbxResourceLimits limits, CancellationToken ct)
+    internal static (KdbxVersion Target, string[] Issues) Assess(KdbxDatabase db, KdbxResourceLimits limits, CancellationToken ct, PreservedContent? projection = null)
     {
+        var preserved = projection ?? db.Preserved;
         bool protectedBinary = false;
         bool namedIcon = false;
         bool xmlV4 = db.Metadata.SettingsChanged.HasValue;
@@ -112,13 +113,29 @@ public static class KdbxFormatCapabilities
                 foreach (var history in entry.History) Push(history, item.Depth + 2);
             }
         }
+        foreach (var binary in preserved.OrphanBinaries)
+        {
+            ct.ThrowIfCancellationRequested();
+            protectedBinary |= binary.IsProtected;
+        }
+        foreach (var binary in preserved.PinnedBinaries)
+        {
+            ct.ThrowIfCancellationRequested();
+            protectedBinary |= binary.IsProtected;
+        }
         bool publicData = db.Settings.HasPublicCustomData;
         bool needsV4 = db.Settings.Kdf is Argon2Kdf || protectedBinary || publicData || xmlV4;
         var minimum = namedIcon || xmlV41 ? Latest : needsV4 ? new KdbxVersion(4, 0) : new KdbxVersion(3, 1);
+        if (preserved.Any && minimum < db.Version) minimum = db.Version;
         var target = Select(db, minimum);
         var issues = new List<string>();
+        if (!Enum.IsDefined(db.Settings.CompatibilityPolicy)) issues.Add("Policy.Invalid");
         if (!CanWrite(target)) issues.Add("Version.NotWritable");
         if (db.HasUnsupportedContent) issues.Add("Content.Unsupported");
+        if (db.Settings.HasUnsupportedHeaderContent) issues.Add("Header.UnsupportedContent");
+        if (preserved.Any && target != db.Version && !preserved.CanMigrate(db.Settings, db.Version, target, ct)) issues.Add("Content.PreservedRequiresSourceVersion");
+        if (preserved.HasDetachedOwner(db.Metadata, seen)) issues.Add("Content.PreservedOwnerMissing");
+        if (preserved.HasMissingNestedAnchor(ct, db.DeletedObjects)) issues.Add("Content.PreservedNestedAnchorMissing");
         if (db.Settings.Kdf is not (AesKdf or Argon2Kdf)) issues.Add("Kdf.Unsupported");
         if (target.Major == 3 && db.Settings.Kdf is not AesKdf) issues.Add("Kdf.RequiresV4");
         if (!SupportsV4Features(target) && protectedBinary) issues.Add("Binary.ProtectionRequiresV4");

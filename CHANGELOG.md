@@ -1,5 +1,64 @@
 # Changelog
 
+## [0.3.4.1] - 2026-12-02
+
+- Correct the RFC 6238 SHA-512 test fixture to encode the full 64-byte reference secret. Keep the expected known-answer codes and production cryptography unchanged.
+
+## [0.3.4] - 2026-12-02
+
+- Add host-provided HMAC-SHA1 challenge-response with separate KDBX 3 master-seed and KDBX 4 KDF-seed composition. Preserve static component ordering, fresh challenges, cancellation and resource admission; never persist responses.
+- Generate XML v2 and hexadecimal key files; reject explicitly unsupported XML key-file versions. Add a composite-key database factory.
+- Add TOTP reading, explicit protected otpauth writing and RFC 6238 generation for SHA-1/256/512 and Steam. Recognize KeePassXC legacy, KeeOtp and KeePass 2 secret representations.
+- Add detached passkey field snapshots and non-executing KeeShare, SSH agent and browser carrier detection. Preserve unknown passkey attributes; real authenticator and plugin interoperability remain separate gates.
+- Add synthetic credential regressions, independent composition vectors and Native AOT credential smoke coverage.
+
+## [0.3.3.6] - 2026-12-02
+
+- Batch legacy XML base64 decoding over bounded spans, bypass symbol staging for contiguous blocks and decode directly into sufficiently large consumer buffers. Preserve XML traversal, padding validation, cancellation and byte budgets; wipe failed decode destinations.
+- Add fragmentation, direct/staged buffer, padding, cancellation and guarded-reader regressions. Keep cryptographic parameters, resource limits, coverage and stress workloads unchanged.
+- Allow targeted isolated benchmark matrices for matched KDBX 3.1/4.x comparisons, including paired save/open totals.
+
+## [0.3.3.5] - 2026-12-02
+
+- Stream legacy binary pool base64 and gzip directly through guarded XML, using bounded pooled chunks for decoded attachments. Preserve sparse and opaque binary references.
+- Reuse authenticated block buffers, avoid unnecessary retained pool copies, index repeated binary array references, and write V4 inner-header attachments in bounded chunks.
+- Measure process-wide allocation deltas and GC activity; add an opt-in isolated-process comparison matrix with independent component timings and median/min/max summaries.
+- Add streaming boundary, corruption, budget, reference and round-trip regressions; retain existing workloads and coverage gates.
+
+## [0.3.3.4] - 2026-12-02
+
+- Batch both independent AES-KDF blocks into one ECB transform per round; retain cancellation and buffer wiping.
+- Enable Bouncy Castle lane parallelism for substantial Argon2 requests on multicore hosts, using the default scheduler and existing admission limits.
+- Remove rented intermediate copies from span cipher I/O and encode compressed legacy attachments directly from their owned buffers. Preserve compression settings and wire semantics.
+- Add independent KDF vectors and fragmented cipher I/O regressions; retain full stress and coverage gates.
+
+## [0.3.3.3] - 2026-12-02
+
+- Isolate high-cost external fixture reads from ordinary test collections and share authenticated read-only models without caching keys or changing the library. Keep independent wrong-password and tampered-header reads.
+- Use explicit inexpensive synthetic KDF settings for functional serialization, metadata, key-file, cipher and file-operation tests; retain full default Argon2id and substantial AES-KDF round trips and all independent vectors.
+- Keep test cases, full fuzz/stress workloads, coverage thresholds, admission tests and Native AOT/package gates intact.
+
+## [0.3.3.2] - 2026-12-02
+
+- Preserve direct nested String/Binary/History/DeletedObjects/AutoType Association extensions and supported attributes; refuse ambiguous or missing anchors. Process protected nested strings in wire order.
+- Add explicit Strict, Preserve and AllowDataLoss compatibility policies, trusted name-based extension migration declarations and structured diagnostics with typed owner UUIDs where available.
+- Add explicit typed-only export to a new encrypted file, preserving the source state and refusing unsupported input, unsafe headers and existing destinations.
+- Report the 30 slowest individual TRX cases in the console and the persistent timing report. Keep existing test and coverage requirements.
+
+## [0.3.3.1] - 2026-12-02
+
+- Preserve supported nested XML extensions in Times, MemoryProtection, AutoType, CustomData and CustomIcons with keyed item/icon anchors and re-encryption in actual emission order. Refuse missing opaque anchors.
+- Pin original binary addresses for validated decimal opaque Ref attributes, including sparse legacy IDs, and retain their complete source pool.
+- Preserve explicit empty optional collections and selected absent default containers; add non-destructive typed reference diagnostics and distinct header/anchor compatibility codes.
+- Add repeated encrypted round-trip, nested extension, binary address and diagnostic regressions. Unknown header semantics and ambiguous nested structures remain write barriers.
+
+## [0.3.3] - 2026-12-02
+
+- Preserve opaque direct XML extensions and supported structural attributes with sibling layout, including protected leaf bytes re-encrypted in actual output order.
+- Retain unreferenced binary objects, multiplicity and protection flags without retaining attachments removed from the typed model. Charge preserved binary data to output limits.
+- Pin opaque content to its exact source version and refuse detached opaque owners, ambiguous protected constructs, unknown reference semantics and unsupported nested structures.
+- Add regression tests for opaque and protected round trips across all three writable versions, ordering, binary budgets, lifetime and fail-closed behavior. Keep the independent interoperability gate open.
+
 ## [0.3.2] - 2026-12-02
 
 - Preserve mixed group/entry order in read, write, clone and reorder operations. Track move timestamps and prevent destructive cross-database moves.

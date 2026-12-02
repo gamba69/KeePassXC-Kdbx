@@ -19,7 +19,7 @@ public class BinaryAttachmentTests
     private static KdbxSettings MakeV3Settings() => new()
     {
         Format = KdbxFormat.Kdbx3,
-        Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 100_000UL),
+        Kdf = new AesKdf(RandomNumberGenerator.GetBytes(32), 256UL),
     };
 
     // ── V4 ────────────────────────────────────────────────────────────────────
@@ -29,7 +29,7 @@ public class BinaryAttachmentTests
     {
         byte[] payload = MakeData(42, 256);
 
-        var writeDb = KdbxDatabase.Create("pass");
+        var writeDb = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         var entry = new Entry { Title = "WithAttachment" };
         entry.Binaries.Add(new EntryBinary { Name = "file.bin", Data = payload });
         writeDb.RootGroup.AddEntry(entry);
@@ -54,7 +54,7 @@ public class BinaryAttachmentTests
         byte[] d2 = MakeData(2, 128);
         byte[] d3 = MakeData(3, 32);
 
-        var writeDb = KdbxDatabase.Create("pass");
+        var writeDb = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         var entry = new Entry();
         entry.Binaries.Add(new EntryBinary { Name = "one.txt", Data = d1 });
         entry.Binaries.Add(new EntryBinary { Name = "two.bin", Data = d2 });
@@ -80,7 +80,7 @@ public class BinaryAttachmentTests
     {
         byte[] shared = MakeData(7, 128);
 
-        var writeDb = KdbxDatabase.Create("pass");
+        var writeDb = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         var e1 = new Entry();
         e1.Binaries.Add(new EntryBinary { Name = "a.bin", Data = shared });
         var e2 = new Entry();
@@ -102,7 +102,7 @@ public class BinaryAttachmentTests
     [Fact]
     public void RoundTrip_V4_IsProtected_Preserved()
     {
-        var writeDb = KdbxDatabase.Create("pass");
+        var writeDb = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         var entry = new Entry();
         entry.Binaries.Add(new EntryBinary { Name = "secret.bin", Data = MakeData(1, 32), IsProtected = true });
         entry.Binaries.Add(new EntryBinary { Name = "public.bin", Data = MakeData(2, 32), IsProtected = false });

@@ -137,68 +137,40 @@ internal class SymmetricCipher
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            _ = buffer.AsSpan(offset, count);
-            if (count == 0) return 0;
-            int n = inner.Read(_scratch, 0, Math.Min(count, _scratch.Length));
-            try
-            {
-                if (n > 0) cipher.ProcessBytes(_scratch, 0, n, buffer, offset);
-                return n;
-            }
-            finally { CryptographicOperations.ZeroMemory(_scratch.AsSpan(0, n)); }
+            ArgumentNullException.ThrowIfNull(buffer);
+            return Read(buffer.AsSpan(offset, count));
         }
         public override void Write(byte[] buffer, int offset, int count)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            _ = buffer.AsSpan(offset, count);
-            while (count > 0)
-            {
-                int n = Math.Min(count, _scratch.Length);
-                try
-                {
-                    cipher.ProcessBytes(buffer, offset, n, _scratch, 0);
-                    inner.Write(_scratch, 0, n);
-                }
-                finally { CryptographicOperations.ZeroMemory(_scratch.AsSpan(0, n)); }
-                offset += n;
-                count -= n;
-            }
+            ArgumentNullException.ThrowIfNull(buffer);
+            Write(buffer.AsSpan(offset, count));
         }
         public override int Read(Span<byte> buffer)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (buffer.IsEmpty) return 0;
-            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, 64 * 1024));
+            int capacity = Math.Min(buffer.Length, _scratch.Length);
             try
             {
-                int n = Read(rented, 0, Math.Min(buffer.Length, 64 * 1024));
-                rented.AsSpan(0, n).CopyTo(buffer);
+                int n = inner.Read(_scratch, 0, capacity);
+                if (n > 0) cipher.ProcessBytes(_scratch.AsSpan(0, n), buffer[..n]);
                 return n;
             }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(rented);
-                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
-            }
+            finally { CryptographicOperations.ZeroMemory(_scratch.AsSpan(0, capacity)); }
         }
         public override void Write(ReadOnlySpan<byte> buffer)
         {
-            if (buffer.IsEmpty) return;
-            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, 64 * 1024));
-            try
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            while (!buffer.IsEmpty)
             {
-                while (!buffer.IsEmpty)
+                int n = Math.Min(buffer.Length, _scratch.Length);
+                try
                 {
-                    int n = Math.Min(buffer.Length, 64 * 1024);
-                    buffer[..n].CopyTo(rented);
-                    Write(rented, 0, n);
-                    buffer = buffer[n..];
+                    cipher.ProcessBytes(buffer[..n], _scratch.AsSpan(0, n));
+                    inner.Write(_scratch, 0, n);
                 }
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(rented);
-                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+                finally { CryptographicOperations.ZeroMemory(_scratch.AsSpan(0, n)); }
+                buffer = buffer[n..];
             }
         }
         public override void Flush() => inner.Flush();
@@ -234,91 +206,62 @@ internal class SymmetricCipher
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count)
         {
+            ArgumentNullException.ThrowIfNull(buffer);
+            return Read(buffer.AsSpan(offset, count));
+        }
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            ArgumentNullException.ThrowIfNull(buffer);
+            Write(buffer.AsSpan(offset, count));
+        }
+        public override int Read(Span<byte> buffer)
+        {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (encrypt) throw new NotSupportedException();
-            _ = buffer.AsSpan(offset, count);
-            if (count == 0) return 0;
+            if (buffer.IsEmpty) return 0;
             while (_available == 0 && !_finished)
             {
                 CryptographicOperations.ZeroMemory(_output);
                 _offset = 0;
-                int n = inner.Read(_input, 0, _input.Length);
                 try
                 {
+                    int n = inner.Read(_input, 0, _input.Length);
                     if (n == 0)
                     {
                         _available = cipher.DoFinal(_output, 0);
                         _finished = true;
                     }
-                    else _available = cipher.ProcessBytes(_input, 0, n, _output, 0);
+                    else _available = cipher.ProcessBytes(_input.AsSpan(0, n), _output.AsSpan());
                 }
                 catch (Org.BouncyCastle.Crypto.InvalidCipherTextException)
                 {
                     throw new CryptographicException("Invalid Twofish ciphertext padding.");
                 }
-                finally { CryptographicOperations.ZeroMemory(_input.AsSpan(0, n)); }
+                finally { CryptographicOperations.ZeroMemory(_input); }
             }
-            int take = Math.Min(count, _available);
-            _output.AsSpan(_offset, take).CopyTo(buffer.AsSpan(offset));
+            int take = Math.Min(buffer.Length, _available);
+            _output.AsSpan(_offset, take).CopyTo(buffer);
             CryptographicOperations.ZeroMemory(_output.AsSpan(_offset, take));
             _offset += take;
             _available -= take;
             return take;
         }
-        public override void Write(byte[] buffer, int offset, int count)
+        public override void Write(ReadOnlySpan<byte> buffer)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (!encrypt) throw new NotSupportedException();
-            _ = buffer.AsSpan(offset, count);
-            try
-            {
-                while (count > 0)
-                {
-                    int n = Math.Min(count, _input.Length);
-                    int output = cipher.ProcessBytes(buffer, offset, n, _output, 0);
-                    if (output > 0) inner.Write(_output, 0, output);
-                    offset += n;
-                    count -= n;
-                }
-            }
-            catch { _faulted = true; throw; }
-            finally { CryptographicOperations.ZeroMemory(_output); }
-        }
-        public override int Read(Span<byte> buffer)
-        {
-            if (buffer.IsEmpty) return 0;
-            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, 64 * 1024));
-            try
-            {
-                int n = Read(rented, 0, Math.Min(buffer.Length, 64 * 1024));
-                rented.AsSpan(0, n).CopyTo(buffer);
-                return n;
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(rented);
-                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
-            }
-        }
-        public override void Write(ReadOnlySpan<byte> buffer)
-        {
-            if (buffer.IsEmpty) return;
-            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, 64 * 1024));
             try
             {
                 while (!buffer.IsEmpty)
                 {
-                    int n = Math.Min(buffer.Length, 64 * 1024);
-                    buffer[..n].CopyTo(rented);
-                    Write(rented, 0, n);
+                    int n = Math.Min(buffer.Length, _input.Length);
+                    int output = cipher.ProcessBytes(buffer[..n], _output.AsSpan());
+                    if (output > 0) inner.Write(_output, 0, output);
                     buffer = buffer[n..];
                 }
             }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(rented);
-                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
-            }
+            catch { _faulted = true; throw; }
+            finally { CryptographicOperations.ZeroMemory(_output); }
         }
         public override void Flush() => inner.Flush();
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();

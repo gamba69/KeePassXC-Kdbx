@@ -5,6 +5,7 @@ using KeePassXC.Kdbx;
 
 namespace KeePassXC.Kdbx.Tests;
 
+[Collection("External encrypted fixtures")]
 public sealed class FormatComplianceTests
 {
     private static KdbxSettings Settings(int major, int minor) => new()
@@ -278,6 +279,8 @@ public sealed class FormatComplianceTests
         var loaded = KdbxHeader.Read(reader);
         Assert.True(loaded.HasUnsupportedContent);
         Assert.Equal(new KdbxVersion((ushort)major, (ushort)minor), loaded.Version);
+        var settings = KdbxSettings.FromHeader(loaded, ProtectedStreamAlgorithm.Salsa20);
+        Assert.True(settings.HasUnsupportedHeaderContent);
     }
 
     [Fact]

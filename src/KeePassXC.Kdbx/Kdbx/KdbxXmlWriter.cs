@@ -15,19 +15,22 @@ internal class KdbxXmlWriter
 {
 
     private readonly KdbxDatabase _db;
+    private readonly PreservedContent _preserved;
     private readonly ProtectedStream _ps;
     private readonly bool _isV4;
     private readonly CancellationToken _ct;
     private readonly byte[]? _headerHash;
     private readonly List<(bool IsProtected, byte[] Data)> _binaryPool;
+    private readonly Dictionary<(bool IsProtected, byte[] Data), int> _binaryIndices = new();
 
     // Exposed for KdbxWriter.WriteV4 so it can write binaries to the inner header
     // before calling WriteTo(). Pool is built eagerly in the constructor.
     public IReadOnlyList<(bool IsProtected, byte[] Data)> BinaryPool => _binaryPool;
 
-    public KdbxXmlWriter(KdbxDatabase db, ProtectedStream ps, bool isV4, CancellationToken ct = default, byte[]? headerHash = null)
+    public KdbxXmlWriter(KdbxDatabase db, ProtectedStream ps, bool isV4, CancellationToken ct = default, byte[]? headerHash = null, PreservedContent? preserved = null)
     {
         _db = db;
+        _preserved = preserved ?? db.Preserved;
         _ps = ps;
         _isV4 = isV4;
         _ct = ct;
@@ -39,7 +42,9 @@ internal class KdbxXmlWriter
     {
         limits ??= _db.ResourceLimits.Snapshot();
         ct.ThrowIfCancellationRequested();
-        using var text = new StreamWriter(stream, new UTF8Encoding(false, true), 4096, leaveOpen: true);
+        // Sparse legacy IDs cannot exceed the same address bound enforced on read.
+        if (_binaryPool.Count > limits.MaxBinaries) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX binary address limit exceeded.");
+        using var text = new StreamWriter(stream, new UTF8Encoding(false, true), 16 * 1024, leaveOpen: true);
         using var bounded = new BudgetTextWriter(text, limits.MaxXmlCharacters, ct);
         using var writer = XmlWriter.Create(bounded, new XmlWriterSettings { CloseOutput = false, Indent = false });
         int depth = 0;
@@ -47,18 +52,8 @@ internal class KdbxXmlWriter
         Charge(0); // XML declaration
         writer.WriteStartDocument();
         Start("KeePassFile");
-        Emit(WriteMeta(_db.Metadata));
-        Start("Root");
-        GroupTo(_db.RootGroup);
-        if (_db.DeletedObjects.Count != 0)
-        {
-            Start("DeletedObjects");
-            foreach (var item in _db.DeletedObjects)
-                Emit(new XElement("DeletedObject", new XElement("UUID", GuidToBase64(item.Uuid)),
-                    new XElement("DeletionTime", FormatDate(item.DeletionTime))));
-            End();
-        }
-        End();
+        _preserved.WriteAttributes(_preserved.Document, writer);
+        EmitOrdered(_preserved.Document, [("Meta", MetaTo), ("Root", RootTo)]);
         End();
         writer.WriteEndDocument();
         writer.Flush();
@@ -78,28 +73,165 @@ internal class KdbxXmlWriter
             while (scan.Read()) Charge(depth + scan.Depth);
             fragment.WriteTo(writer);
         }
+        void EmitOrdered(object owner, List<(string Token, Action Emit)> fields)
+        {
+            var layout = _preserved.Layout(owner);
+            if (layout is null)
+            {
+                foreach (var field in fields) field.Emit();
+                return;
+            }
+            var pending = new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
+            for (int i = 0; i < fields.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!pending.TryGetValue(fields[i].Token, out var indices)) pending.Add(fields[i].Token, indices = new());
+                indices.Enqueue(i);
+            }
+            var emitted = new bool[fields.Count];
+            using var extensions = _preserved.Write(owner, _ps, ct).GetEnumerator();
+            foreach (var slot in layout)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (slot is null)
+                {
+                    if (!extensions.MoveNext()) throw new InvalidOperationException("Missing opaque XML fragment.");
+                    Emit(extensions.Current);
+                }
+                else if (pending.TryGetValue(slot, out var indices) && indices.TryDequeue(out int index))
+                {
+                    fields[index].Emit();
+                    emitted[index] = true;
+                }
+            }
+            if (extensions.MoveNext()) throw new InvalidOperationException("Unplaced opaque XML fragment.");
+            // Newly created model fields have no source slot; emit them in normal writer order.
+            for (int i = 0; i < fields.Count; i++)
+                if (!emitted[i]) fields[i].Emit();
+        }
+        void MetaTo()
+        {
+            Start("Meta");
+            _preserved.WriteAttributes(_db.Metadata, writer);
+            var fields = new List<(string Token, Action Emit)>();
+            var metadataFields = WriteMeta(_db.Metadata);
+            _preserved.EnsureNestedFields(_db.Metadata, metadataFields, _isV4);
+            foreach (var field in metadataFields.Elements()) fields.Add((field.Name.LocalName, () => EmitNested(_db.Metadata, field)));
+            if (!_isV4 && (_binaryPool.Count != 0 || _preserved.WasPresent(_db.Metadata, "Binaries")))
+                fields.Add(("Binaries", BinariesTo));
+            EmitOrdered(_db.Metadata, fields);
+            End();
+        }
+        void BinariesTo()
+        {
+            Start("Binaries");
+            for (int i = 0; i < _binaryPool.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_preserved.IsBinaryHole(i)) continue;
+                Start("Binary");
+                writer.WriteAttributeString("ID", i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                writer.WriteAttributeString("Compressed", "True");
+                Charge(depth); // base64 text node
+                using (var target = new XmlBinaryWriteStream(writer, ct))
+                using (var gzip = new GZipStream(target, CompressionMode.Compress, leaveOpen: true))
+                {
+                    byte[] data = _binaryPool[i].Data;
+                    int offset = 0;
+                    do
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        int count = Math.Min(64 * 1024, data.Length - offset);
+                        gzip.Write(data, offset, count);
+                        offset += count;
+                    } while (offset < data.Length);
+                }
+                End(); // completes base64 padding before the next binary
+            }
+            End();
+        }
+        void RootTo()
+        {
+            Start("Root");
+            _preserved.WriteAttributes(_preserved.Root, writer);
+            var fields = new List<(string Token, Action Emit)> { ("Group", () => GroupTo(_db.RootGroup)) };
+            if (_db.DeletedObjects.Count != 0 || _preserved.WasPresent(_preserved.Root, "DeletedObjects")) fields.Add(("DeletedObjects", DeletedTo));
+            EmitOrdered(_preserved.Root, fields);
+            End();
+        }
+        void DeletedTo()
+        {
+            var deleted = new XElement("DeletedObjects");
+            foreach (var item in _db.DeletedObjects)
+            {
+                ct.ThrowIfCancellationRequested();
+                deleted.Add(new XElement("DeletedObject", new XElement("UUID", GuidToBase64(item.Uuid)),
+                    new XElement("DeletionTime", FormatDate(item.DeletionTime))));
+            }
+            EmitNested(_preserved.Root, deleted);
+        }
         void GroupTo(Group group)
         {
             Start("Group");
-            foreach (var field in WriteGroup(group).Elements()) Emit(field);
+            _preserved.WriteAttributes(group, writer);
+            var fields = new List<(string Token, Action Emit)>();
+            var groupFields = WriteGroup(group);
+            _preserved.EnsureNestedFields(group, groupFields, _isV4);
+            foreach (var field in groupFields.Elements()) fields.Add((field.Name.LocalName, () => EmitNested(group, field)));
             foreach (var child in group.Children)
             {
-                if (child is Entry entry) EntryTo(entry);
-                else GroupTo((Group)child);
+                if (child is Entry entry) fields.Add(("#child", () => EntryTo(entry)));
+                else fields.Add(("#child", () => GroupTo((Group)child)));
             }
+            EmitOrdered(group, fields);
             End();
         }
         void EntryTo(Entry entry)
         {
             Start("Entry");
-            foreach (var field in WriteEntry(entry).Elements()) Emit(field);
-            if (entry.History.Count != 0)
+            _preserved.WriteAttributes(entry, writer);
+            var fields = new List<(string Token, Action Emit)>();
+            var entryFields = WriteEntry(entry);
+            _preserved.EnsureNestedFields(entry, entryFields, _isV4);
+            foreach (var field in entryFields.Elements())
+            {
+                string token = field.Name.LocalName;
+                if (token is "String" or "Binary") token += ":" + (field.Element("Key")?.Value ?? "");
+                fields.Add((token, () => { _preserved.ApplyNested(entry, field, _ps, ct, child => EncryptEntryValue(field, child)); Emit(field); }));
+            }
+            if (entry.History.Count != 0 || _preserved.WasPresent(entry, "History")) fields.Add(("History", () =>
             {
                 Start("History");
-                foreach (var item in entry.History) EntryTo(item);
+                if (_preserved.GetHistoryOwner(entry) is { } owner)
+                {
+                    _preserved.WriteAttributes(owner, writer);
+                    EmitOrdered(owner, entry.History.Select(item => ("Entry", (Action)(() => EntryTo(item)))).ToList());
+                }
+                else foreach (var item in entry.History) EntryTo(item);
                 End();
-            }
+            }));
+            EmitOrdered(entry, fields);
             End();
+        }
+        void EmitNested(object owner, XElement field)
+        {
+            _preserved.ApplyNested(owner, field, _ps, ct);
+            Emit(field);
+        }
+        void EncryptEntryValue(XElement field, XElement value)
+        {
+            // Called in actual nested sibling order, including opaque slots.
+            if (field.Name == "String" && value.Name == "Value" && (string?)value.Attribute("Protected") == "True")
+            {
+                byte[] plain = Encoding.UTF8.GetBytes(value.Value);
+                try
+                {
+                    byte[] cipher = _ps.Process(plain);
+                    try { value.Value = Convert.ToBase64String(cipher); }
+                    finally { CryptographicOperations.ZeroMemory(cipher); }
+                }
+                finally { CryptographicOperations.ZeroMemory(plain); }
+            }
         }
     }
 
@@ -141,6 +273,9 @@ internal class KdbxXmlWriter
         if (meta.ProtectUserName is { } protectUserNameValue) el.Element("MemoryProtection")!.Add(new XElement("ProtectUserName", protectUserNameValue ? "True" : "False"));
         if (meta.ProtectUrl is { } protectUrlValue) el.Element("MemoryProtection")!.Add(new XElement("ProtectURL", protectUrlValue ? "True" : "False"));
         if (meta.ProtectNotes is { } protectNotesValue) el.Element("MemoryProtection")!.Add(new XElement("ProtectNotes", protectNotesValue ? "True" : "False"));
+        if (_preserved.WasAbsent(meta, "MemoryProtection") && meta.ProtectPassword && meta.ProtectTitle is null &&
+            meta.ProtectUserName is null && meta.ProtectUrl is null && meta.ProtectNotes is null)
+            el.Element("MemoryProtection")!.Remove();
         if (!_isV4 && _headerHash is not null)
             el.AddFirst(new XElement("HeaderHash", Convert.ToBase64String(_headerHash)));
 
@@ -162,23 +297,6 @@ internal class KdbxXmlWriter
                 iconsEl.Add(iconEl);
             }
             el.Add(iconsEl);
-        }
-
-        // V3: binary pool lives in <Meta><Binaries>; V4: it goes in the inner header
-        if (!_isV4 && _binaryPool.Count > 0)
-        {
-            var binariesEl = new XElement("Binaries");
-            for (int i = 0; i < _binaryPool.Count; i++)
-            {
-                _ct.ThrowIfCancellationRequested();
-                byte[] compressed = CompressGzip(_binaryPool[i].Data);
-                binariesEl.Add(new XElement("Binary",
-                    new XAttribute("ID", i),
-                    new XAttribute("Compressed", "True"),
-                    Convert.ToBase64String(compressed)
-                ));
-            }
-            el.Add(binariesEl);
         }
 
         return el;
@@ -235,23 +353,8 @@ internal class KdbxXmlWriter
         foreach (var (key, entryStr) in entry.Strings)
         {
             _ct.ThrowIfCancellationRequested();
-            XElement valEl;
-            if (entryStr.Protected)
-            {
-                byte[] plain = Encoding.UTF8.GetBytes(entryStr.Value);
-                try
-                {
-                    byte[] cipher = _ps.Process(plain);
-                    try { valEl = new XElement("Value", Convert.ToBase64String(cipher)); }
-                    finally { CryptographicOperations.ZeroMemory(cipher); }
-                }
-                finally { CryptographicOperations.ZeroMemory(plain); }
-                valEl.SetAttributeValue("Protected", "True");
-            }
-            else
-            {
-                valEl = new XElement("Value", entryStr.Value);
-            }
+            var valEl = new XElement("Value", entryStr.Value);
+            if (entryStr.Protected) valEl.SetAttributeValue("Protected", "True");
 
             el.Add(new XElement("String",
                 new XElement("Key", key),
@@ -271,7 +374,9 @@ internal class KdbxXmlWriter
             ));
         }
 
-        el.Add(WriteAutoType(entry.AutoType));
+        if (!_preserved.WasAbsent(entry, "AutoType") || !entry.AutoType.Enabled || entry.AutoType.DataTransferObfuscation != 0 ||
+            !string.IsNullOrEmpty(entry.AutoType.DefaultSequence) || entry.AutoType.Associations.Count != 0)
+            el.Add(WriteAutoType(entry.AutoType));
 
         return el;
     }
@@ -333,9 +438,11 @@ internal class KdbxXmlWriter
     // Deduplication is by value and protection flag; order = first occurrence.
     private List<(bool IsProtected, byte[] Data)> BuildBinaryPool()
     {
-        var pool = new List<(bool IsProtected, byte[] Data)>();
+        var pool = new List<(bool IsProtected, byte[] Data)>(_preserved.PinnedBinaries);
         if (_db.RootGroup != null)
             CollectGroupBinaries(_db.RootGroup, pool);
+        // Keep orphan objects distinct even when byte-identical to referenced data.
+        pool.AddRange(_preserved.OrphanBinaries);
         return pool;
     }
 
@@ -354,15 +461,28 @@ internal class KdbxXmlWriter
     {
         _ct.ThrowIfCancellationRequested();
         foreach (var bin in entry.Binaries)
-            if (!pool.Any(p => p.IsProtected == bin.IsProtected && p.Data.SequenceEqual(bin.Data)))
-                pool.Add((bin.IsProtected, bin.Data));
+        {
+            _ct.ThrowIfCancellationRequested();
+            var key = (bin.IsProtected, bin.Data);
+            if (_binaryIndices.ContainsKey(key)) continue;
+            int index = FindBinaryIndex(pool, bin.Data, bin.IsProtected);
+            if (index < 0) { index = pool.Count; pool.Add(key); }
+            _binaryIndices.Add(key, index);
+        }
         foreach (var hist in entry.History) CollectEntryBinaries(hist, pool);
     }
 
-    private int GetBinaryIndex(byte[] data, bool isProtected)
+    private int GetBinaryIndex(byte[] data, bool isProtected) =>
+        _binaryIndices.GetValueOrDefault((isProtected, data), -1);
+
+    private int FindBinaryIndex(List<(bool IsProtected, byte[] Data)> pool, byte[] data, bool isProtected)
     {
-        for (int i = 0; i < _binaryPool.Count; i++)
-            if (_binaryPool[i].IsProtected == isProtected && _binaryPool[i].Data.SequenceEqual(data)) return i;
+        for (int i = 0; i < pool.Count; i++)
+        {
+            _ct.ThrowIfCancellationRequested();
+            if (!_preserved.IsBinaryHole(i) && pool[i].IsProtected == isProtected &&
+                pool[i].Data.AsSpan().SequenceEqual(data)) return i;
+        }
         return -1;
     }
 
@@ -385,13 +505,4 @@ internal class KdbxXmlWriter
     private static string GuidToBase64(Guid g) =>
         Convert.ToBase64String(g.ToByteArray());
 
-    private static byte[] CompressGzip(byte[] data)
-    {
-        using var output = new MemoryStream();
-        using (var gzip = new GZipStream(output, CompressionMode.Compress, leaveOpen: true))
-        {
-            gzip.Write(data);
-        }
-        return output.ToArray();
-    }
 }

@@ -192,10 +192,10 @@ public sealed class XmlModelComplianceTests
 
     [Theory]
     [InlineData("<Meta><CustomData><Item><Key>a</Key><Value>b</Value></Item><Item><Key>a</Key><Value>c</Value></Item></CustomData></Meta>", "<Group/>")]
-    [InlineData("", "<Group><Entry><History><Unknown/></History></Entry></Group>")]
+    [InlineData("", "<Group><Entry><History><Unknown Ref='0'/></History></Entry></Group>")]
     [InlineData("", "<Group><Entry><History/><History/></Entry></Group>")]
-    [InlineData("", "<Group><Unknown/></Group>")]
-    [InlineData("", "<Group/><Unknown/>")]
+    [InlineData("", "<Group><Unknown Ref='0'/><Name>known</Name></Group>")]
+    [InlineData("", "<Unknown Ref='0'/><Group/>")]
     public void StreamingReaderStillRejectsLossyRewrites(string meta, string root)
     {
         using var db = Create();

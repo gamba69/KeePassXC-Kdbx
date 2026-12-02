@@ -14,6 +14,12 @@ internal sealed class GuardedXmlReader(XmlReader reader, KdbxResourceLimits limi
             throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX XML complexity limit exceeded.");
         return true;
     }
+    public override bool CanReadValueChunk => reader.CanReadValueChunk;
+    public override int ReadValueChunk(char[] buffer, int index, int count)
+    {
+        ct.ThrowIfCancellationRequested();
+        return reader.ReadValueChunk(buffer, index, count);
+    }
     public override int AttributeCount => reader.AttributeCount;
     public override string BaseURI => reader.BaseURI;
     public override int Depth => reader.Depth;

@@ -2,8 +2,9 @@ namespace KeePassXC.Kdbx;
 
 internal static class WriteModelValidation
 {
-    internal static void Validate(KdbxDatabase db, KdbxResourceLimits limits, CancellationToken ct, KdbxVersion? target = null)
+    internal static void Validate(KdbxDatabase db, KdbxResourceLimits limits, CancellationToken ct, KdbxVersion? target = null, PreservedContent? projection = null)
     {
+        var preserved = projection ?? db.Preserved;
         var pending = new Stack<(object Node, int Depth, bool History)>();
         var identities = new HashSet<Guid>();
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
@@ -26,6 +27,16 @@ internal static class WriteModelValidation
         {
             ct.ThrowIfCancellationRequested();
             if (++nodes > limits.MaxXmlNodes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "Model node limit exceeded.");
+        }
+        foreach (var binary in preserved.OrphanBinaries)
+        {
+            ct.ThrowIfCancellationRequested();
+            Charge(binary.Data);
+        }
+        for (int id = 0; id < preserved.PinnedBinaries.Count; id++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!preserved.IsBinaryHole(id)) Charge(preserved.PinnedBinaries[id].Data);
         }
         foreach (var icon in db.Metadata.CustomIcons) { ChargeIdentity(icon.Uuid); Charge(icon.Data); ChargeText(icon.Name); }
         while (pending.TryPop(out var item))

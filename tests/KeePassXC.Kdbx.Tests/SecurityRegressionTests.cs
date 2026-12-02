@@ -293,7 +293,7 @@ public sealed class SecurityRegressionTests
     [Fact]
     public void UnhandledProtectedXmlCannotDesynchronizeKeystream()
     {
-        Assert.Throws<NotSupportedException>(() => ReadXml("<KeePassFile><Meta><Unknown Protected='True'>AA==</Unknown></Meta><Root><Group/></Root></KeePassFile>"));
+        Assert.Throws<NotSupportedException>(() => ReadXml("<KeePassFile><Meta><Unknown Protected='True'><Nested/></Unknown></Meta><Root><Group/></Root></KeePassFile>"));
     }
 
     [Fact]

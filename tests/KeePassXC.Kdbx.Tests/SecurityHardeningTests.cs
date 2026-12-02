@@ -201,9 +201,9 @@ public sealed class SecurityHardeningTests : IDisposable
 
     [Theory]
     [InlineData("<KeePassFile><Meta><CustomData><Item/></CustomData></Meta><Root><Group/></Root></KeePassFile>")]
-    [InlineData("<KeePassFile><Root><Group><Entry><String><Key>Title</Key><Value future='x'>t</Value></String></Entry></Group></Root></KeePassFile>")]
+    [InlineData("<KeePassFile><Root><Group><Entry><String><Key>Title</Key><Value Ref='0'>t</Value></String></Entry></Group></Root></KeePassFile>")]
     [InlineData("<KeePassFile><Root><Group><Name>a</Name><Name>b</Name></Group></Root></KeePassFile>")]
-    [InlineData("<KeePassFile><Root><Group><Group/><Entry/><Future/></Group></Root></KeePassFile>")]
+    [InlineData("<KeePassFile><Root><Group><Future Ref='0'/><Group/><Entry/></Group></Root></KeePassFile>")]
     [InlineData("<KeePassFile><Root><Group/><DeletedObjects><DeletedObject/></DeletedObjects></Root></KeePassFile>")]
     public void UnsupportedXmlPreventsSaving(string xml)
     {
@@ -218,13 +218,15 @@ public sealed class SecurityHardeningTests : IDisposable
     }
 
     [Fact]
-    public void UnreferencedBinaryPoolPreventsSaving()
+    public void UnreferencedBinaryPoolIsPreserved()
     {
         using var db = CreateSmall();
         using var input = new MemoryStream(Encoding.UTF8.GetBytes("<KeePassFile><Root><Group/></Root></KeePassFile>"));
         var ps = new ProtectedStream(ProtectedStreamAlgorithm.ChaCha20, new byte[64]);
         new KdbxXmlReader(db, ps, isV4: true, binaryPool: [(false, new byte[] { 1, 2, 3 })]).ReadFrom(input);
-        Assert.True(db.HasUnsupportedContent);
+        Assert.False(db.HasUnsupportedContent);
+        Assert.True(db.HasPreservedContent);
+        Assert.Equal(new byte[] { 1, 2, 3 }, Assert.Single(db.Preserved.OrphanBinaries).Data);
     }
 
     [Fact]

@@ -13,10 +13,12 @@ internal sealed class EncryptionKey : IDisposable
     {
         var derived = derivedKey.GetRawKey();
 
-        // SHA256(masterSeed ∥ derivedKey)  — cipher key (no suffix)
-        var buf = new byte[masterSeed.Length + derived.Length];
+        // KDBX3 inserts the legacy challenge digest; KDBX4 includes it before KDF.
+        var challenge = derivedKey.LegacyChallenge;
+        var buf = new byte[masterSeed.Length + challenge.Length + derived.Length];
         masterSeed.CopyTo(buf, 0);
-        derived.CopyTo(buf, masterSeed.Length);
+        challenge.CopyTo(buf.AsSpan(masterSeed.Length));
+        derived.CopyTo(buf, masterSeed.Length + challenge.Length);
         try { _key = SHA256.HashData(buf); }
         finally { CryptographicOperations.ZeroMemory(buf); }
 

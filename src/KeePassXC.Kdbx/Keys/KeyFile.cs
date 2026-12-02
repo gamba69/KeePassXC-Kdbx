@@ -19,7 +19,13 @@ public enum KeyFileFormat
     /// <summary>
     /// A raw 32-byte key.
     /// </summary>
-    Raw
+    Raw,
+
+    /// <summary>KeePass XML key-file version 2.0 with a four-byte SHA-256 checksum.</summary>
+    XmlV2,
+
+    /// <summary>A 64-character hexadecimal representation of a raw key.</summary>
+    Hex
 }
 
 /// <summary>
@@ -44,6 +50,8 @@ public static class KeyFile
             bytes = format switch
             {
                 KeyFileFormat.Xml => BuildXml(key32),
+                KeyFileFormat.XmlV2 => BuildXml(key32, true),
+                KeyFileFormat.Hex => Encoding.ASCII.GetBytes(Convert.ToHexString(key32)),
                 KeyFileFormat.Raw => key32,
                 _ => throw new ArgumentOutOfRangeException(nameof(format)),
             };
@@ -81,15 +89,16 @@ public static class KeyFile
         }
     }
 
-    private static byte[] BuildXml(byte[] key32)
+    private static byte[] BuildXml(byte[] key32, bool v2 = false)
     {
         var doc = new XDocument(
             new XDeclaration("1.0", "utf-8", null),
             new XElement("KeyFile",
                 new XElement("Meta",
-                    new XElement("Version", "1.0")),
+                    new XElement("Version", v2 ? "2.0" : "1.0")),
                 new XElement("Key",
-                    new XElement("Data", Convert.ToBase64String(key32)))));
+                    v2 ? new XElement("Data", new XAttribute("Hash", Convert.ToHexString(SHA256.HashData(key32).AsSpan(0, 4))), Convert.ToHexString(key32))
+                       : new XElement("Data", Convert.ToBase64String(key32)))));
 
         using var ms = new SensitiveMemoryStream();
         using (var writer = System.Xml.XmlWriter.Create(ms, new System.Xml.XmlWriterSettings { Encoding = Encoding.UTF8, Indent = true, CloseOutput = false }))

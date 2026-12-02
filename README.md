@@ -45,7 +45,7 @@ db.RootGroup.AddEntry(new Entry
 db.SaveAs("example.kdbx");
 ```
 
-For external credentials, `CompositeKey.AddComponent(byte[])` accepts an already-derived 32-byte component and copies it. It does not implement hardware challenge-response, calculate a YubiKey component, or choose the component order. The host must implement the exact KeePassXC composition protocol.
+For external credentials, `CompositeKey.AddComponent(byte[])` accepts an already-derived 32-byte component and copies it. For a dynamic hardware challenge, register an `IKdbxChallengeResponseProvider` using `CompositeKey.AddChallengeResponse`, then use `KdbxDatabase.CreateWithKey` or the composite-key open constructor. The library implements the KDBX 3 and 4 composition protocol; the host supplies the device transport. `KeyFile.Generate` supports XML v1, XML v2, raw and hex.
 
 ## Resource policy and saving
 
@@ -64,7 +64,7 @@ The default KDF limits retain the initial compatibility budget. Increase limits 
 
 ## Supported inherited model
 
-The source implements KDBX 3.x and 4.x parsing/writing, AES and ChaCha20, AES-KDF and Argon2, password and key-file composition, groups, fields, protected values, attachment and history structures, custom icons and Auto-Type. TOTP and passkeys are stored as entry attributes; actual functional interoperability still requires tests in KeePassXC. The scope and limitations are documented in [SECURITY.md](SECURITY.md) and [TESTING.md](TESTING.md).
+The source implements KDBX 3.x and 4.x parsing/writing, AES and ChaCha20, AES-KDF and Argon2, password and key-file composition, groups, fields, protected values, attachment and history structures, custom icons and Auto-Type. `TotpCredential` supports TOTP generation and configuration conversion. `PasskeyCredential` exposes and copies KeePassXC passkey storage attributes, including flags and additional fields. `KeePassXcExtensions` detects known browser, KeeShare and SSH agent carriers without executing them. Real authenticator, hardware and plugin interoperability still requires external tests. The scope and limitations are documented in [SECURITY.md](SECURITY.md) and [TESTING.md](TESTING.md).
 
 ## License
 
@@ -90,4 +90,4 @@ if (issues.Length == 0)
     db.Save();
 ```
 
-`Latest` and `MinimumCompatible` select a target without replacing the configured KDF or cipher. `GetTargetVersion()` exposes the selection before I/O. A compatibility preflight is not a guarantee of file-system success or full format fidelity. Detected unknown content still blocks saving. See [COMPLIANCE.md](COMPLIANCE.md) for supported features and outstanding interoperability work.
+`Latest` and `MinimumCompatible` select a target without replacing the configured KDF or cipher. `GetTargetVersion()` exposes the selection before I/O. A compatibility preflight is not a guarantee of file-system success or full format fidelity. Detected unsupported content still blocks saving. `Strict` is the default compatibility policy; restricted explicit extension declarations and typed-only export are described in [API.md](API.md). See [COMPLIANCE.md](COMPLIANCE.md) for supported features and outstanding interoperability work.

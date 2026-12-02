@@ -62,6 +62,30 @@ catch (KdbxException ex) when (ex.Code == KdbxErrorCode.Integrity)
     Console.WriteLine("[PASS] Native AOT rejects corrupted authenticated terminator");
 }
 finally { File.Delete(corrupt); }
+// Exercise the public credential surface using a deterministic synthetic device, never real hardware secrets.
+string hardwarePath = Path.Combine(output, "qa-challenge-response.kdbx");
+var provider = new SyntheticChallengeProvider();
+using (var composite = new CompositeKey("123").AddChallengeResponse(provider))
+using (var db = KdbxDatabase.CreateWithKey(composite, new KdbxSettings { Kdf = new AesKdf(new byte[32], 100) }))
+{
+    var entry = new Entry { Title = "Credential fixture" };
+    new TotpCredential("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", digits: 8).WriteTo(entry);
+    new PasskeyCredential(new Dictionary<string, EntryString>
+    {
+        ["KPEX_PASSKEY_RELYING_PARTY"] = new() { Value = "example.test" },
+        ["KPEX_PASSKEY_CREDENTIAL_ID"] = new() { Value = "AQID" },
+        ["KPEX_PASSKEY_PRIVATE_KEY_PEM"] = new() { Value = "synthetic-only" }
+    }).WriteTo(entry);
+    db.RootGroup.AddEntry(entry);
+    await db.SaveAsAsync(hardwarePath);
+    using var reopened = new KdbxDatabase(hardwarePath, composite);
+    await reopened.OpenAsync();
+    var actual = reopened.RootGroup.Entries.Single();
+    if (TotpCredential.Read(actual)?.Generate(DateTimeOffset.FromUnixTimeSeconds(59)) != "94287082" ||
+        PasskeyCredential.Read(actual)?.HasRequiredMaterial != true || !actual.Strings["KPEX_PASSKEY_PRIVATE_KEY_PEM"].Protected)
+        throw new InvalidOperationException("Native AOT credential round trip mismatch.");
+    Console.WriteLine("[PASS] Native AOT challenge-response, TOTP and passkey storage");
+}
 Console.WriteLine("[INFO] Synthetic fixtures use password 123; qa-keyfile also requires qa.keyx. External interoperability is a separate test.");
 
 async Task RoundTrip(string name, KdbxSettings settings, string? keyFilePath = null)
@@ -87,4 +111,14 @@ async Task RoundTrip(string name, KdbxSettings settings, string? keyFilePath = n
         !result.Binaries.Single().Data.SequenceEqual(new byte[] { 0, 1, 255 }))
         throw new InvalidOperationException("Native AOT round trip mismatch: " + name);
     Console.WriteLine($"[PASS] Native AOT async round trip: {name}");
+}
+
+sealed class SyntheticChallengeProvider : IKdbxChallengeResponseProvider
+{
+    public bool TryRespond(ReadOnlySpan<byte> challenge, Span<byte> response, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        HMACSHA1.HashData("synthetic-fixture-key"u8, challenge, response);
+        return true;
+    }
 }

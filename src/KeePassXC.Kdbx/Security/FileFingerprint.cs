@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Buffers;
 
 namespace KeePassXC.Kdbx;
 
@@ -11,14 +12,14 @@ internal static class FileFingerprint
     internal static byte[] Compute(Stream stream, int maxBytes, CancellationToken ct, Action<long>? progress = null)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] buffer = new byte[81920];
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
         long total = 0;
         try
         {
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                int read = stream.Read(buffer);
+                int read = stream.Read(buffer, 0, 64 * 1024);
                 if (read == 0) break;
                 total += read;
                 if (total > maxBytes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX fingerprint input exceeds its size limit.");
@@ -28,7 +29,7 @@ internal static class FileFingerprint
             ct.ThrowIfCancellationRequested();
             return hash.GetHashAndReset();
         }
-        finally { CryptographicOperations.ZeroMemory(buffer); }
+        finally { CryptographicOperations.ZeroMemory(buffer); ArrayPool<byte>.Shared.Return(buffer); }
     }
 
     internal static void RequireMatch(string path, byte[] expected, int maxBytes, CancellationToken ct)

@@ -32,6 +32,11 @@ public class RoundTripTests
         new KdbxReader(readDb).ReadFrom(ms);
 
         Assert.Equal("TestV4", readDb.Metadata.Name);
+        var kdf = Assert.IsType<Argon2Kdf>(readDb.Settings.Kdf);
+        Assert.Equal(Argon2Type.Id, kdf.Type);
+        Assert.Equal(64 * 1024, kdf.MemoryKib);
+        Assert.Equal(2, kdf.Iterations);
+        Assert.Equal(2, kdf.Parallelism);
     }
 
     // ── KDBX 3.x ─────────────────────────────────────────────────────────────
@@ -50,6 +55,7 @@ public class RoundTripTests
         new KdbxReader(readDb).ReadFrom(ms);
 
         Assert.Equal("TestV3", readDb.Metadata.Name);
+        Assert.Equal(100_000UL, Assert.IsType<AesKdf>(readDb.Settings.Kdf).Rounds);
     }
 
     // ── Protected fields ─────────────────────────────────────────────────────
@@ -57,7 +63,7 @@ public class RoundTripTests
     [Fact]
     public void RoundTrip_V4_ProtectedField_EncryptDecrypt()
     {
-        var writeDb = MakeDb("pass");
+        var writeDb = KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
         var entry = new Entry();
         entry.Strings["Password"] = new EntryString { Value = "MySecretPassword", Protected = true };
         writeDb.RootGroup.AddEntry(entry);
@@ -78,7 +84,7 @@ public class RoundTripTests
     [Fact]
     public void RoundTrip_V4_EmptyDatabase()
     {
-        var writeDb = MakeDb("");
+        var writeDb = KdbxDatabase.Create("", Helpers.FunctionalSettings());
 
         using var ms = new MemoryStream();
         new KdbxWriter(writeDb).WriteTo(ms);

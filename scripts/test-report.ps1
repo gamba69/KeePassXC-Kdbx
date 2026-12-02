@@ -73,8 +73,8 @@ function Write-SlowestTests([string]$Results) {
             [pscustomobject]@{ Suite = $suite; Name = ($case.GetAttribute('testName') -replace '[\x00-\x1F\x7F]', ' '); Duration = [TimeSpan]::Parse($case.GetAttribute('duration'), [Globalization.CultureInfo]::InvariantCulture) }
         }
     })
-    Write-Host '[SUMMARY] TOP 10 SLOWEST TEST CASES' -ForegroundColor Cyan
-    $lines = @(foreach ($case in ($all | Sort-Object Duration -Descending | Select-Object -First 10)) {
+    Write-Host '[SUMMARY] TOP 30 SLOWEST TEST CASES' -ForegroundColor Cyan
+    $lines = @(foreach ($case in ($all | Sort-Object Duration -Descending | Select-Object -First 30)) {
         $line = "[TIME] $($case.Duration) $($case.Suite): $($case.Name)"
         Write-Host $line
         $line

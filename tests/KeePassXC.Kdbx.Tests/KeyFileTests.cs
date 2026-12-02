@@ -93,7 +93,7 @@ public class KeyFileTests : IDisposable
         var keyPath = WriteXmlKeyFile(key32);
         var key = new CompositeKey().AddKeyFile(keyPath);
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "XmlKey";
 
         var readDb = MemoryRoundTrip(writeDb,
@@ -110,7 +110,7 @@ public class KeyFileTests : IDisposable
         var keyPath = WriteXmlV2KeyFile(key32);
         var key = new CompositeKey().AddKeyFile(keyPath);
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "XmlV2Key";
 
         var readDb = MemoryRoundTrip(writeDb,
@@ -126,7 +126,7 @@ public class KeyFileTests : IDisposable
         var key32 = RandomNumberGenerator.GetBytes(32);
         var keyPath = WriteHexKeyFile(key32);
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "HexKey";
 
         var readDb = MemoryRoundTrip(writeDb,
@@ -141,7 +141,7 @@ public class KeyFileTests : IDisposable
         var key32 = RandomNumberGenerator.GetBytes(32);
         var keyPath = WriteRawKeyFile(key32);
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "RawKey";
 
         var readDb = MemoryRoundTrip(writeDb,
@@ -157,7 +157,7 @@ public class KeyFileTests : IDisposable
         var content = Encoding.UTF8.GetBytes("This is an arbitrary key file with some random content.");
         var keyPath = WriteArbitraryKeyFile(content);
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "ArbitraryKey";
 
         var readDb = MemoryRoundTrip(writeDb,
@@ -176,7 +176,7 @@ public class KeyFileTests : IDisposable
         File.WriteAllBytes(keyPath, RandomNumberGenerator.GetBytes(32));
         File.WriteAllBytes(wrongKeyPath, RandomNumberGenerator.GetBytes(32));
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
 
         Assert.ThrowsAny<Exception>(() =>
             MemoryRoundTrip(writeDb,
@@ -200,7 +200,7 @@ public class KeyFileTests : IDisposable
         var key32 = RandomNumberGenerator.GetBytes(32);
         var keyPath = WriteRawKeyFile(key32);
 
-        var writeDb = KdbxDatabase.Create("correctpass", keyPath);
+        var writeDb = KdbxDatabase.Create("correctpass", keyPath, Helpers.FunctionalSettings());
 
         Assert.ThrowsAny<Exception>(() =>
             MemoryRoundTrip(writeDb,
@@ -213,7 +213,7 @@ public class KeyFileTests : IDisposable
         var key32 = RandomNumberGenerator.GetBytes(32);
         var keyPath = WriteRawKeyFile(key32);
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
 
         // Reading without key file → decryption must fail
         Assert.ThrowsAny<Exception>(() =>
@@ -228,7 +228,7 @@ public class KeyFileTests : IDisposable
         var keyPath = WriteRawKeyFile(key32);
 
         // Empty password + key file only
-        var writeDb = KdbxDatabase.Create("", keyPath);
+        var writeDb = KdbxDatabase.Create("", keyPath, Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "EmptyPwKeyFile";
 
         var readDb = MemoryRoundTrip(writeDb,
@@ -245,7 +245,7 @@ public class KeyFileTests : IDisposable
         var key32 = RandomNumberGenerator.GetBytes(32);
         var keyPath = WriteXmlKeyFile(key32);
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "WithKeyFile";
 
         var path = TempPath("db.kdbx");
@@ -261,7 +261,7 @@ public class KeyFileTests : IDisposable
         var key32 = RandomNumberGenerator.GetBytes(32);
         var keyPath = WriteRawKeyFile(key32);
         var path = TempPath("db.kdbx");
-        KdbxDatabase.Create("correct", keyPath).SaveAs(path);
+        KdbxDatabase.Create("correct", keyPath, Helpers.FunctionalSettings()).SaveAs(path);
 
         Assert.ThrowsAny<Exception>(() => KdbxDatabase.Open(path, "wrong", keyPath));
     }
@@ -324,7 +324,7 @@ public class KeyFileTests : IDisposable
         var keyPath = TempPath("gen.xml");
         KeyFile.Generate(keyPath, KeyFileFormat.Xml);
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "GeneratedXmlKey";
 
         var readDb = MemoryRoundTrip(writeDb,
@@ -339,7 +339,7 @@ public class KeyFileTests : IDisposable
         var keyPath = TempPath("gen.bin");
         KeyFile.Generate(keyPath, KeyFileFormat.Raw);
 
-        var writeDb = KdbxDatabase.Create("pass", keyPath);
+        var writeDb = KdbxDatabase.Create("pass", keyPath, Helpers.FunctionalSettings());
         writeDb.Metadata.Name = "GeneratedRawKey";
 
         var readDb = MemoryRoundTrip(writeDb,

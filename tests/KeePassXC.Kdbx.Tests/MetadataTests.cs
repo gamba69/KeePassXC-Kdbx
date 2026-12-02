@@ -17,7 +17,7 @@ public class MetadataTests
         return readDb;
     }
 
-    private static KdbxDatabase MakeDb() => KdbxDatabase.Create("pass");
+    private static KdbxDatabase MakeDb() => KdbxDatabase.Create("pass", Helpers.FunctionalSettings());
 
     // ── Description ───────────────────────────────────────────────────────────
 
