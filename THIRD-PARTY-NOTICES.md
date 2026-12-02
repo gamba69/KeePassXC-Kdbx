@@ -10,3 +10,7 @@
 - `Microsoft.CodeAnalysis.PublicApiAnalyzers`, `Microsoft.NET.Test.Sdk`, `xunit` and `xunit.runner.visualstudio`: development/test tooling, not runtime dependencies of KeePassXC.Kdbx. Exact versions are in Directory.Packages.props. Retain applicable package notices when distributing tool binaries.
 
 This initial notice lists direct dependencies; a complete transitive license inventory and vulnerability review are required before a production release.
+
+## Separate Compatibility Tester distribution
+
+The optional GUI uses Avalonia.Desktop and Avalonia.Themes.Fluent (11.3.21, MIT; https://github.com/AvaloniaUI/Avalonia/blob/master/licence.md) and their transitive dependencies. These are not dependencies of the NuGet library. The standalone archive also contains the .NET runtime (https://github.com/dotnet/runtime/blob/main/LICENSE.TXT) and package-specific license/notice files and dependency inventory generated during build. KeePassXC, KeePass/KPScript and ykman are separately installed external tools and are not redistributed. Review the generated inventory and applicable runtime/package notices before public distribution.

@@ -91,3 +91,7 @@ if (issues.Length == 0)
 ```
 
 `Latest` and `MinimumCompatible` select a target without replacing the configured KDF or cipher. `GetTargetVersion()` exposes the selection before I/O. A compatibility preflight is not a guarantee of file-system success or full format fidelity. Detected unsupported content still blocks saving. `Strict` is the default compatibility policy; restricted explicit extension declarations and typed-only export are described in [API.md](API.md). See [COMPLIANCE.md](COMPLIANCE.md) for supported features and outstanding interoperability work.
+
+## Compatibility Tester
+
+The separate portable Windows x64 [Compatibility Tester](tools/KeePassXC.Kdbx.CompatibilityTester/README.md) ships as its own ZIP beside the library and NuGet package. Run it against installed KeePassXC CLI and optional KeePass KPScript using synthetic data only. Five guided manual scenarios cover GUI interoperability, key file, YubiKey, TOTP and passkey authentication. Results are not certified until external runs complete.

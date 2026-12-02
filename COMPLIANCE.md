@@ -149,3 +149,7 @@ Nested opaque anchors are checked before save when identifiable from the model; 
 | KeeShare / SSH Agent / Browser | Known carriers detected; ordinary encrypted model preserves values subject to wire version and loss guards | No plugin execution or synchronization; independent round-trip verification pending |
 
 References: [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238), [KeePass OTP fields](https://keepass.info/help/base/placeholders.html#otp), and KeePassXC `src/keys/CompositeKey.cpp`, `src/format/Kdbx3Reader.cpp`, `src/core/Totp.cpp`, `src/core/EntryAttributes.cpp`, `src/core/CustomData.cpp`, `src/keeshare/KeeShare.cpp`, `src/sshagent/KeeAgentSettings.cpp`, `src/browser/BrowserService.cpp`. The implementation is independent; no reference implementation source is copied.
+
+## External interoperability evidence
+
+The separate Compatibility Tester implements a selected independent external CLI matrix and five manual scenarios. It records PASS, FAIL and NOT TESTED for the tested versions and configurations. A successful local packaged-tool smoke test does not establish external interoperability. OnlyKey transport, exhaustive independent KeePass 2 creation, actual KeeShare synchronization, SSH agent operation, browser authentication and hardware certification are not implied by the matrix; actual manual and external results remain required. See [tester guide](tools/KeePassXC.Kdbx.CompatibilityTester/README.md).

@@ -7,6 +7,7 @@ $lib = 'src/KeePassXC.Kdbx/KeePassXC.Kdbx.csproj'
 $unit = 'tests/KeePassXC.Kdbx.Tests/KeePassXC.Kdbx.Tests.csproj'
 $integration = 'tests/KeePassXC.Kdbx.IntegrationTests/KeePassXC.Kdbx.IntegrationTests.csproj'
 $aot = 'examples/KeePassXC.Kdbx.Example/KeePassXC.Kdbx.Example.csproj'
+$tester = 'tools/KeePassXC.Kdbx.CompatibilityTester/KeePassXC.Kdbx.CompatibilityTester.csproj'
 . (Join-Path $PSScriptRoot 'test-report.ps1')
 Push-Location $root
 $buildWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -39,7 +40,7 @@ try {
         $arguments = @('test',$Project,'-c','Release','--no-build','--no-restore','--logger','trx;LogFileName=results.trx','--logger','console;verbosity=detailed','--results-directory',$location,'--settings','tests/coverage.runsettings','--collect','XPlat Code Coverage','--tl:off')
         Invoke-LiveTestSuite $arguments (Join-Path $location 'results.trx') $Name (Join-Path $results 'test-cases.txt')
     }
-    foreach ($p in @($lib,$unit,$integration,$aot,'KeePassXC.Kdbx.slnx','LICENSE','README.md','UPSTREAM.md','UPSTREAM-FILES.txt','THIRD-PARTY-NOTICES.md','CHANGELOG.md','NuGet.Consumer.config')) {
+    foreach ($p in @($lib,$unit,$integration,$aot,$tester,'KeePassXC.Kdbx.slnx','LICENSE','README.md','UPSTREAM.md','UPSTREAM-FILES.txt','THIRD-PARTY-NOTICES.md','CHANGELOG.md','NuGet.Consumer.config')) {
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "Missing $p" }
     }
     [xml]$props = Get-Content -LiteralPath 'Directory.Build.props' -Raw
@@ -49,19 +50,19 @@ try {
     Write-Host "KEEPASSXC KDBX - BUILD $version" -ForegroundColor Cyan
     Write-Host $mode -ForegroundColor $(if ($Full -and $EnforceCoverage) { 'Green' } else { 'Yellow' })
     Write-Host "EXTENDED TESTS: $($Full.IsPresent) / STRICT COVERAGE: $($EnforceCoverage.IsPresent)"
-    Write-Host 'DEPENDENCY AUDIT / NATIVE AOT / NUGET VALIDATION: ENABLED'
+    Write-Host 'DEPENDENCY AUDIT / NATIVE AOT / NUGET VALIDATION / COMPATIBILITY TESTER: ENABLED'
     Write-Host 'USAGE: build.bat = FULL; build.bat quick = QUICK'
     Write-Host '============================================================' -ForegroundColor Cyan
     if ((Get-Content 'CHANGELOG.md' -Raw) -notmatch ('(?m)^## \['+[regex]::Escape($version)+'\]')) { throw 'Missing changelog entry' }
     [xml]$project = Get-Content -LiteralPath $lib -Raw
     if ($project.Project.PropertyGroup.PackageId -ne 'KeePassXC.Kdbx' -or $project.Project.PropertyGroup.AssemblyName -ne 'KeePassXC.Kdbx' -or $project.Project.PropertyGroup.RootNamespace -ne 'KeePassXC.Kdbx') { throw 'Package identity mismatch' }
     if ($project.Project.PropertyGroup.Title -cne 'KeePassXC Kdbx' -or $project.Project.PropertyGroup.Authors -cne 'gamba69' -or $project.Project.PropertyGroup.RepositoryUrl -cne 'https://github.com/gamba69/KeePassXC-Kdbx' -or $project.Project.PropertyGroup.PackageProjectUrl -cne 'https://github.com/gamba69/KeePassXC-Kdbx') { throw 'Repository or product identity mismatch' }
-    foreach ($f in Get-ChildItem -Path 'src','tests','examples' -Recurse -File | Where-Object { $_.Extension -in '.cs','.csproj' -and $_.FullName -notmatch '[\\/](obj|bin)[\\/]' }) {
+    foreach ($f in Get-ChildItem -Path 'src','tests','examples','tools' -Recurse -File | Where-Object { $_.Extension -in '.cs','.csproj' -and $_.FullName -notmatch '[\\/](obj|bin)[\\/]' }) {
         if ((Get-Content -LiteralPath $f.FullName -Raw) -match 'Pidamg\.KeePass|DgNet\.Keepass') { throw "Legacy package identity: $($f.Name)" }
     }
     Write-Host '[PASS] Source audit'
     # A failed build cannot leave an earlier successful package in dist.
-    foreach ($dir in @('dist','publish/aot-smoke','artifacts/test-results','artifacts/bin','artifacts/obj')) {
+    foreach ($dir in @('dist','publish/aot-smoke','publish/compatibility-tester','artifacts/test-results','artifacts/bin','artifacts/obj','artifacts/compatibility-tester','artifacts/compatibility-smoke','artifacts/library-distribution')) {
         if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
@@ -124,6 +125,60 @@ try {
     New-Item -ItemType Directory -Path $consumerResults -Force | Out-Null
     $consumerTestArgs = @('test',$integration,'-c','Release','--no-build','--no-restore','--logger','trx;LogFileName=results.trx','--logger','console;verbosity=detailed','--results-directory',$consumerResults,'--tl:off') + $consumerProps
     Invoke-LiveTestSuite $consumerTestArgs (Join-Path $consumerResults 'results.trx') 'NuGet package consumer tests' (Join-Path $results 'test-cases.txt')
+    # Separate runtime graph and intermediate output: GUI dependencies must never enter the library package or portable locks.
+    $testerProps = @('-p:CompatibilityTesterBuild=true', "-p:ArtifactsPath=$(Join-Path $root 'artifacts/compatibility-tester')")
+    $testerLocks = @(@($lib,$tester) | ForEach-Object { Join-Path (Split-Path -Parent $_) 'packages.tester.lock.json' })
+    Restore-Locked 'Compatibility Tester win-x64' (@('restore',$tester,'-r','win-x64','-p:SelfContained=true','--nologo') + $testerProps) $testerLocks
+    & (Join-Path $PSScriptRoot 'dependency-report.ps1') -Results $results -Graph 'compatibility-tester' -Locks $testerLocks
+    $testerOutput = Join-Path $root 'publish/compatibility-tester'
+    Run 'Publish Compatibility Tester (portable)' 'dotnet' (@('publish',$tester,'-c','Release','-r','win-x64','--self-contained','true','--no-restore','-o',$testerOutput,'--nologo') + $testerProps)
+    $testerExe = Join-Path $testerOutput 'KeePassXC.Kdbx.CompatibilityTester.exe'
+    if (-not (Test-Path -LiteralPath $testerExe -PathType Leaf)) { throw 'Compatibility Tester executable missing' }
+    $smokeFolder = Join-Path $root 'artifacts/compatibility-smoke'
+    # GUI-subsystem executables do not reliably block an interactive PowerShell invocation.
+    Write-Host '[STEP] Compatibility Tester non-interactive self-test' -ForegroundColor Cyan
+    $smoke = Start-Process -FilePath $testerExe -ArgumentList @('--self-test', ('"' + $smokeFolder + '"')) -PassThru
+    if (-not $smoke.WaitForExit(120000)) { $smoke.Kill(); throw 'Compatibility Tester self-test timed out' }
+    if ($smoke.ExitCode -ne 0) {
+        $errorFile = Join-Path $smokeFolder 'self-test-error.txt'
+        if (Test-Path -LiteralPath $errorFile) { Write-Host (Get-Content -LiteralPath $errorFile -Raw) }
+        throw "Compatibility Tester self-test failed: $($smoke.ExitCode)"
+    }
+    $smokeReports = @(Get-ChildItem -LiteralPath $smokeFolder -Recurse -Filter 'compatibility-report.json')
+    if ($smokeReports.Count -ne 1) { throw 'Compatibility Tester self-test report missing or ambiguous' }
+    $smokeReport = Get-Content -LiteralPath $smokeReports[0].FullName -Raw | ConvertFrom-Json
+    if ($smokeReport.Results.Count -ne 1 -or $smokeReport.Results[0].Status -ne 'PASS' -or ($smokeReport.Versions.Library -ne $version -and $smokeReport.Versions.Library -notlike "$version+*")) { throw 'Compatibility Tester self-test report invalid' }
+    Copy-Item -LiteralPath $smokeReports[0].FullName -Destination (Join-Path $results 'compatibility-tester-smoke.json')
+    Write-Host '[PASS] Compatibility Tester non-interactive self-test (no external tools required)' -ForegroundColor Green
+    Write-Host '[STEP] Collect Compatibility Tester documentation and package notices' -ForegroundColor Cyan
+    foreach ($doc in @('LICENSE','TESTING.md','THIRD-PARTY-NOTICES.md')) { Copy-Item -LiteralPath $doc -Destination $testerOutput }
+    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $tester) 'README.md') -Destination $testerOutput
+    Copy-Item -LiteralPath (Join-Path $results 'dependencies-compatibility-tester.json') -Destination $testerOutput
+    & (Join-Path $PSScriptRoot 'copy-tester-notices.ps1') -Inventory (Join-Path $results 'dependencies-compatibility-tester.json') -Destination $testerOutput
+    Write-Host '[STEP] Package Compatibility Tester archive' -ForegroundColor Cyan
+    $testerZip = Join-Path $root "dist/KeePassXC-Kdbx-CompatibilityTester-$version-win-x64.zip"
+    Compress-Archive -Path (Join-Path $testerOutput '*') -DestinationPath $testerZip -CompressionLevel Optimal
+    Write-Host '[STEP] Package library distribution archive' -ForegroundColor Cyan
+    $libraryStage = Join-Path $root 'artifacts/library-distribution'
+    # Use the already verified NuGet archive as the exact source of the portable DLL and XML docs.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $packageZip = [IO.Compression.ZipFile]::OpenRead($package)
+    try {
+        foreach ($name in @('KeePassXC.Kdbx.dll','KeePassXC.Kdbx.xml')) {
+            $entry = $packageZip.GetEntry("lib/net10.0/$name")
+            if ($null -eq $entry) { throw "Missing library distribution entry $name" }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $libraryStage $name))
+        }
+    } finally { $packageZip.Dispose() }
+    Copy-Item -LiteralPath $package -Destination $libraryStage
+    foreach ($doc in @('README.md','API.md','ARCHITECTURE.md','COMPLIANCE.md','PERFORMANCE.md','SECURITY.md','TESTING.md','LICENSE','THIRD-PARTY-NOTICES.md','UPSTREAM.md')) { Copy-Item -LiteralPath $doc -Destination $libraryStage }
+    $libraryZip = Join-Path $root "dist/KeePassXC-Kdbx-$version.zip"
+    Compress-Archive -Path (Join-Path $libraryStage '*') -DestinationPath $libraryZip -CompressionLevel Optimal
+    foreach ($archive in @($testerZip,$libraryZip)) {
+        $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText("$archive.sha256", "$archiveHash  $([IO.Path]::GetFileName($archive))`n", [Text.UTF8Encoding]::new($false))
+        Write-Host "[PASS] Distribution archive: $archive"
+    }
     Write-SlowestTests $results
     [IO.File]::WriteAllText("$package.sha256", "$hash  $([IO.Path]::GetFileName($package))`n", [Text.UTF8Encoding]::new($false))
     Write-Host "[PASS] Package: $package"
@@ -132,6 +187,10 @@ try {
     Write-Host "[SUMMARY] $mode complete ($($buildWatch.Elapsed)); package not published."
 } catch {
     Write-Host "[FAIL] $mode ($($buildWatch.Elapsed)): $($_.Exception.Message)" -ForegroundColor Red
+    if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
+        Write-Host $_.InvocationInfo.PositionMessage -ForegroundColor Red
+    }
+    if ($_.ScriptStackTrace) { Write-Host $_.ScriptStackTrace -ForegroundColor Red }
     # Preserve diagnostic timings even when a later validation gate fails.
     try {
         $failedResults = Join-Path $root 'artifacts/test-results'

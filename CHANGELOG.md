@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.5.1] - 2026-12-02
+
+- Fix Compatibility Tester notice packaging on Windows PowerShell 5.1 by enumerating the deserialized inventory directly and validating scalar package identifiers.
+- Add packaging stage labels and failure location/stack diagnostics.
+
+## [0.3.5] - 2026-12-02
+
+- Add a separate Avalonia Windows x64 Compatibility Tester with external-tool automation, five guided manual scenarios, synthetic fixtures and non-secret JSON/TXT reports.
+- Publish standalone tester and library ZIP archives alongside NuGet, with separate restore/audit graph, packaged executable smoke test and SHA-256 checksums.
+- Report missing tools and untested hardware explicitly; independent compatibility certification remains pending actual external runs.
+
 ## [0.3.4.1] - 2026-12-02
 
 - Correct the RFC 6238 SHA-512 test fixture to encode the full 64-byte reference secret. Keep the expected known-answer codes and production cryptography unchanged.

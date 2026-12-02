@@ -92,3 +92,7 @@ The optional `scripts/benchmark.ps1` runs a matched-compression attachment matri
 ## Credentials and extensions
 
 `CredentialExtensionTests` includes RFC 6238 known answers, Steam, legacy/modern OTP fields, alternate KeePass 2 secret encodings, invalid inputs, XML v2/hex generation, independently computed synthetic challenge composition for both KDBX generations, provider failures and cancellation, fresh challenges, and encrypted passkey/extension carrier round trips for 3.1/4.0/4.1. The Native AOT executable also exercises the public challenge-response and credential storage surface with a synthetic provider. No hardware is accessed. External hardware, authenticator and plugin interoperability remain separate release gates. Full and quick build modes, workloads and coverage thresholds are unchanged.
+
+## External interoperability companion
+
+`build.bat` and `build.bat quick` also publish the separate self-contained Windows x64 Compatibility Tester archive. A noninteractive executable smoke test verifies fixture generation, readback, report output and matrix construction without external tools. The optional external matrix and five operator-guided scenarios are run separately; see [the tester guide](tools/KeePassXC.Kdbx.CompatibilityTester/README.md). An unavailable tool or device is NOT TESTED. The external matrix is not a replacement for the existing strict coverage, Native AOT and package-consumer gates. The tester uses its own `packages.tester.lock.json` files and dependency report; review newly generated locks before release.
