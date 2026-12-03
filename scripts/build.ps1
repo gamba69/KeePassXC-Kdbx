@@ -125,11 +125,17 @@ try {
     New-Item -ItemType Directory -Path $consumerResults -Force | Out-Null
     $consumerTestArgs = @('test',$integration,'-c','Release','--no-build','--no-restore','--logger','trx;LogFileName=results.trx','--logger','console;verbosity=detailed','--results-directory',$consumerResults,'--tl:off') + $consumerProps
     Invoke-LiveTestSuite $consumerTestArgs (Join-Path $consumerResults 'results.trx') 'NuGet package consumer tests' (Join-Path $results 'test-cases.txt')
-    # Separate runtime graph and intermediate output: GUI dependencies must never enter the library package or portable locks.
+    # Separate Native AOT graph; the new lock name deliberately initializes a framework-free GUI graph.
     $testerProps = @('-p:CompatibilityTesterBuild=true','-p:PublishAot=true', "-p:ArtifactsPath=$(Join-Path $root 'artifacts/compatibility-tester')")
-    $testerLocks = @(@($lib,$tester) | ForEach-Object { Join-Path (Split-Path -Parent $_) 'packages.tester.aot.lock.json' })
+    $testerLocks = @(@($lib,$tester) | ForEach-Object { Join-Path (Split-Path -Parent $_) 'packages.tester.win32.aot.lock.json' })
     Restore-Locked 'Compatibility Tester Native AOT win-x64' (@('restore',$tester,'-r','win-x64','-p:SelfContained=true','--nologo') + $testerProps) $testerLocks
     & (Join-Path $PSScriptRoot 'dependency-report.ps1') -Results $results -Graph 'compatibility-tester' -Locks $testerLocks
+    $testerInventory = Get-Content -LiteralPath (Join-Path $results 'dependencies-compatibility-tester.json') -Raw | ConvertFrom-Json
+    foreach ($dependency in $testerInventory) {
+        if ($dependency.Id -match '^(Avalonia|SkiaSharp|HarfBuzzSharp|MicroCom|Microsoft\.WindowsAppSDK)(\.|$)') {
+            throw "Unexpected GUI framework dependency: $($dependency.Id)"
+        }
+    }
     $testerOutput = Join-Path $root 'publish/compatibility-tester'
     Run 'Publish Compatibility Tester (Native AOT)' 'dotnet' (@('publish',$tester,'-c','Release','-r','win-x64','--self-contained','true','--no-restore','-p:IlcTreatWarningsAsErrors=true','-p:TrimmerSingleWarn=false','-o',$testerOutput,'--nologo') + $testerProps)
     $testerExe = Join-Path $testerOutput 'KeePassXC.Kdbx.CompatibilityTester.exe'

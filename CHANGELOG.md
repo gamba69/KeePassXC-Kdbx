@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.5.6] - 2026-12-03
+
+- Replace the Compatibility Tester GUI framework with native Windows controls and source-generated Win32 interop; keep the existing automated and manual test logic.
+- Preserve four tabs, live results, cancellation, file selection, window persistence and reports; close only after active work finishes cancellation.
+- Use a new separately audited Native AOT lock graph and reject any loose DLL in the tester publish output.
+
 ## [0.3.5.5] - 2026-12-02
 
 - Check external CLR requirements without launching executables, preserve publisher runtime configuration, and run one synthetic read preflight per CLI before the matrix. Missing runtimes skip dependent cases; startup failures and timeouts stop further invocations of that tool.

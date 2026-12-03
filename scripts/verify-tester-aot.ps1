@@ -43,13 +43,9 @@ if ($executables.Count -ne 1 -or $executables[0].FullName -ne [IO.Path]::GetFull
 }
 Assert-NativePe $Executable
 $dlls = @(Get-ChildItem -LiteralPath $Directory -Recurse -File -Filter '*.dll')
-foreach ($dll in $dlls) {
-    if ($dll.Name -match '^(coreclr|clrjit|hostfxr|hostpolicy|mscordaccore|mscordbi|System\..*|Microsoft\.NETCore\..*)\.dll$') {
-        throw "Loose managed runtime component in Native AOT tester: $($dll.Name)"
-    }
-    Assert-NativePe $dll.FullName
+if ($dlls.Count -ne 0) {
+    throw ('Unexpected loose DLLs in Win32 Native AOT tester: ' + (($dlls | ForEach-Object { $_.Name }) -join ', '))
 }
 $runtimeFiles = @(Get-ChildItem -LiteralPath $Directory -Recurse -File | Where-Object { $_.Name -match '\.(deps|runtimeconfig(?:\.dev)?)\.json$' })
 if ($runtimeFiles.Count -ne 0) { throw 'Loose .NET runtime configuration in Native AOT tester' }
-Write-Host "[PASS] Compatibility Tester native PE layout: one application EXE, $($dlls.Count) native DLL(s)" -ForegroundColor Green
-foreach ($dll in $dlls) { Write-Host "[INFO] Native dependency: $($dll.Name)" }
+Write-Host '[PASS] Compatibility Tester native PE layout: one x64 application EXE, zero loose DLLs' -ForegroundColor Green
