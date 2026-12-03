@@ -1,4 +1,13 @@
 #nullable enable
+KeePassXC.Kdbx.KdbxDatabase.Open(System.Threading.CancellationToken ct) -> void
+KeePassXC.Kdbx.KdbxDatabase.Save(System.Threading.CancellationToken ct) -> void
+KeePassXC.Kdbx.KdbxDatabase.SaveAs(string! path, System.Threading.CancellationToken ct) -> void
+KeePassXC.Kdbx.KdbxDatabase.ExportWithDataLoss(string! path, bool acknowledgeDataLoss, System.Threading.CancellationToken ct) -> void
+KeePassXC.Kdbx.KdbxDatabase.ExportWithDataLossAsync(string! path, bool acknowledgeDataLoss, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static KeePassXC.Kdbx.KdbxDatabase.OpenWithPassword(string! path, string! password, string? keyFile = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> KeePassXC.Kdbx.KdbxDatabase!
+static KeePassXC.Kdbx.KdbxDatabase.OpenWithPasswordAsync(string! path, string! password, string? keyFile = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KeePassXC.Kdbx.KdbxDatabase!>!
+static KeePassXC.Kdbx.KdbxDatabase.OpenWithKey(string! path, KeePassXC.Kdbx.CompositeKey! key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> KeePassXC.Kdbx.KdbxDatabase!
+static KeePassXC.Kdbx.KdbxDatabase.OpenWithKeyAsync(string! path, KeePassXC.Kdbx.CompositeKey! key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<KeePassXC.Kdbx.KdbxDatabase!>!
 KeePassXC.Kdbx.Argon2Kdf.Argon2Kdf(byte[]! salt, int parallelism, int memoryKib, int iterations) -> void
 KeePassXC.Kdbx.CompositeKey.AddComponent(byte[]! component) -> KeePassXC.Kdbx.CompositeKey!
 KeePassXC.Kdbx.KdbxResourceLimits

@@ -36,11 +36,12 @@ internal class KdbxWriter
         if (assessment.Issues.Any(issue => issue.EndsWith(".Unsupported", StringComparison.Ordinal)))
             throw new NotSupportedException("Unsupported cryptographic setting.");
         if (assessment.Issues.Length != 0) throw new KdbxException(KdbxErrorCode.DataLossRisk);
-        var header = _db.Settings.ToHeader(limits, target);
         WriteModelValidation.Validate(_db, limits, ct, target, _preserved);
-        var psKey = RandomNumberGenerator.GetBytes(_db.Settings.InnerStreamAlgorithm == ProtectedStreamAlgorithm.Salsa20 ? 32 : 64);
+        var header = _db.Settings.ToHeader(limits, target);
+        byte[]? psKey = null;
         try
         {
+            psKey = RandomNumberGenerator.GetBytes(_db.Settings.InnerStreamAlgorithm == ProtectedStreamAlgorithm.Salsa20 ? 32 : 64);
             var ps = new ProtectedStream(_db.Settings.InnerStreamAlgorithm, psKey);
             var kdf = header.CreateKdf(limits);
             using var derived = DerivedKey.Derive(_db.Key, kdf, ct, _db.ReportProgress, header.IsVersion4 ? null : header.MasterSeed);
@@ -52,9 +53,8 @@ internal class KdbxWriter
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(psKey);
-            if (header.ProtectedStreamKey is { } key) CryptographicOperations.ZeroMemory(key);
-            if (header.StreamStartBytes is { } start) CryptographicOperations.ZeroMemory(start);
+            if (psKey is not null) CryptographicOperations.ZeroMemory(psKey);
+            header.ClearLegacyMaterial();
         }
     }
 
@@ -65,7 +65,7 @@ internal class KdbxWriter
         KdbxResourceLimits limits, CancellationToken ct)
     {
         header.SetInnerStream(ps.Algorithm, ps.Key);
-        using var headerBuffer = new MemoryStream();
+        using var headerBuffer = new SensitiveMemoryStream();
         header.Write(headerBuffer);
         byte[] headerBytes = headerBuffer.ToArray();
         byte[] headerHash;

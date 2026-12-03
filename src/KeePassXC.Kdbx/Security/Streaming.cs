@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Runtime.ExceptionServices;
 using System.Buffers;
 using System.Text;
 
@@ -55,16 +56,27 @@ internal sealed class BlockReadStream : ForwardStream
     private int _offset, _length;
     private ulong _index;
     private long _total;
-    private bool _ended, _disposed;
-    public override bool CanRead => !_disposed;
+    private bool _ended, _disposed, _faulted;
+    public override bool CanRead => !_disposed && !_faulted;
     public override bool CanWrite => false;
     public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
     public override int Read(Span<byte> buffer)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _ct.ThrowIfCancellationRequested();
+        if (_faulted) throw new InvalidDataException("KDBX block stream has failed.");
         if (buffer.IsEmpty) return 0;
-        if (_offset == _length && !_ended) NextBlock();
+        if (_offset == _length && !_ended)
+        {
+            try { NextBlock(); }
+            catch
+            {
+                _faulted = true;
+                CryptographicOperations.ZeroMemory(_block.AsSpan(0, _length));
+                _offset = _length = 0;
+                throw;
+            }
+        }
         if (_ended) return 0;
         int count = Math.Min(buffer.Length, _length - _offset);
         _block.AsSpan(_offset, count).CopyTo(buffer);
@@ -109,7 +121,13 @@ internal sealed class BlockReadStream : ForwardStream
     }
     internal void RequireEnd()
     {
-        if (ReadByte() != -1 || !_ended) throw new InvalidDataException("Trailing or incomplete KDBX block stream.");
+        if (ReadByte() != -1 || !_ended)
+        {
+            _faulted = true;
+            CryptographicOperations.ZeroMemory(_block.AsSpan(0, _length));
+            _offset = _length = 0;
+            throw new InvalidDataException("Trailing or incomplete KDBX block stream.");
+        }
     }
     private void ReturnBlock()
     {
@@ -137,6 +155,7 @@ internal sealed class BlockWriteStream : ForwardStream
     private ulong _index;
     private long _total;
     private bool _completed, _disposed;
+    private ExceptionDispatchInfo? _failure;
     public BlockWriteStream(Stream target, byte[]? hmacKey, KdbxResourceLimits limits, CancellationToken ct)
     {
         _writer = new(target, Encoding.UTF8, leaveOpen: true);
@@ -147,25 +166,30 @@ internal sealed class BlockWriteStream : ForwardStream
         _buffer = ArrayPool<byte>.Shared.Rent(_capacity);
     }
     public override bool CanRead => false;
-    public override bool CanWrite => !_completed && !_disposed;
+    public override bool CanWrite => !_completed && !_disposed && _failure is null;
     public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
     public override void Write(ReadOnlySpan<byte> buffer)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        _failure?.Throw();
         if (_completed) throw new InvalidOperationException("Block stream is complete.");
         _ct.ThrowIfCancellationRequested();
-        long budget = _hmacKey is null ? _limits.MaxPayloadBytes : _limits.MaxFileBytes;
-        if (buffer.Length > budget - _total) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block budget exceeded.");
-        _total += buffer.Length;
-        while (!buffer.IsEmpty)
+        try
         {
-            _ct.ThrowIfCancellationRequested();
-            int count = Math.Min(buffer.Length, _capacity - _used);
-            buffer[..count].CopyTo(_buffer.AsSpan(_used));
-            _used += count;
-            buffer = buffer[count..];
-            if (_used == _capacity) Emit(_used);
+            long budget = _hmacKey is null ? _limits.MaxPayloadBytes : _limits.MaxFileBytes;
+            if (buffer.Length > budget - _total) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX block budget exceeded.");
+            _total += buffer.Length;
+            while (!buffer.IsEmpty)
+            {
+                _ct.ThrowIfCancellationRequested();
+                int count = Math.Min(buffer.Length, _capacity - _used);
+                buffer[..count].CopyTo(_buffer.AsSpan(_used));
+                _used += count;
+                buffer = buffer[count..];
+                if (_used == _capacity) Emit(_used);
+            }
         }
+        catch (Exception error) { Fail(error); throw; }
     }
     private void Emit(int count)
     {
@@ -189,13 +213,31 @@ internal sealed class BlockWriteStream : ForwardStream
     internal void Complete()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        _failure?.Throw();
         if (_completed) throw new InvalidOperationException("Block stream is complete.");
-        if (_used != 0) Emit(_used);
-        Emit(0);
-        _writer.Flush();
-        _completed = true;
+        _ct.ThrowIfCancellationRequested();
+        try
+        {
+            if (_used != 0) Emit(_used);
+            Emit(0);
+            _writer.Flush();
+            _completed = true;
+        }
+        catch (Exception error) { Fail(error); throw; }
     }
-    public override void Flush() => _writer.Flush();
+    private void Fail(Exception error)
+    {
+        _failure = ExceptionDispatchInfo.Capture(error);
+        CryptographicOperations.ZeroMemory(_buffer);
+        _used = 0;
+    }
+    public override void Flush()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _failure?.Throw();
+        try { _writer.Flush(); }
+        catch (Exception error) { Fail(error); throw; }
+    }
     protected override void Dispose(bool disposing)
     {
         if (disposing && !_disposed)
@@ -203,7 +245,7 @@ internal sealed class BlockWriteStream : ForwardStream
             _disposed = true;
             CryptographicOperations.ZeroMemory(_buffer);
             ArrayPool<byte>.Shared.Return(_buffer);
-            _writer.Dispose();
+            if (_failure is null) _writer.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -223,15 +265,23 @@ internal sealed class LeaveOpenWriteStream(Stream target) : ForwardStream
 internal sealed class BudgetReadStream(Stream source, long limit, CancellationToken ct, Action<long>? progress = null) : ForwardStream
 {
     private long _total;
-    public override bool CanRead => true;
+    private bool _faulted;
+    public override bool CanRead => !_faulted;
     public override bool CanWrite => false;
     public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
     public override int Read(Span<byte> buffer)
     {
         ct.ThrowIfCancellationRequested();
+        if (_faulted) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX decoded payload stream has failed.");
         if (buffer.IsEmpty) return 0;
-        int count = source.Read(buffer[..(int)Math.Min(buffer.Length, limit - _total + 1)]);
-        if (count > limit - _total) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX decoded payload exceeds its size limit.");
+        var destination = buffer[..(int)Math.Min(buffer.Length, limit - _total + 1)];
+        int count = source.Read(destination);
+        if (count > limit - _total)
+        {
+            _faulted = true;
+            CryptographicOperations.ZeroMemory(destination[..count]);
+            throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX decoded payload exceeds its size limit.");
+        }
         _total += count;
         if (count > 0) progress?.Invoke(_total);
         return count;

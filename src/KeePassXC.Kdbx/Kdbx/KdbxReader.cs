@@ -31,9 +31,10 @@ internal class KdbxReader
             throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX file exceeds its size limit.");
         using var recording = new RecordingStream(stream);
         var header = KdbxHeader.Read(new BinaryReader(recording));
-        byte[] headerBytes = recording.GetRecordedBytes();
+        byte[]? headerBytes = null;
         try
         {
+            headerBytes = recording.GetRecordedBytes();
             if (header.IsVersion4)
             {
                 using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
@@ -58,9 +59,8 @@ internal class KdbxReader
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(headerBytes);
-            if (header.ProtectedStreamKey is { } key) CryptographicOperations.ZeroMemory(key);
-            if (header.StreamStartBytes is { } start) CryptographicOperations.ZeroMemory(start);
+            if (headerBytes is not null) CryptographicOperations.ZeroMemory(headerBytes);
+            header.ClearLegacyMaterial();
         }
     }
 

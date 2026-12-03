@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.3.6.5] - 2026-12-03
+
+- Specify the nullable exception result of the active-save disposal regression worker explicitly to satisfy nullable analysis without changing the disposal contract.
+
+## [0.3.6.4] - 2026-12-03
+
+- Align the existing active-save regression test with the nonblocking disposal contract introduced in 0.3.6.2. Verify that disposal on another worker returns Conflict before the commit barrier is released, the save succeeds, and explicit disposal after completion is idempotent.
+
+## [0.3.6.3] - 2026-12-03
+
+- Fix public API analyzer errors introduced in 0.3.6.2: give the new password factories distinct names and register all nine added signatures in the unshipped API baseline. Preserve the existing shipped API and keep compatibility analyzers enabled.
+- Update operation-lifetime tests and API documentation to use the new factory names.
+
+## [0.3.6.2] - 2026-12-03
+
+- Reserve database instances before dispatching asynchronous file operations; reject competing operations and disposal during active work without waiting for I/O.
+- Reject nested file operations in progress callback execution contexts, preserve terminal cancellation notifications and release reservations on every exit.
+- Add cancellable synchronous I/O, asynchronous typed export and composite-key/password open factories; dispose failed factory instances and release progress callback references on disposal.
+- Add public API and operation-lifetime regression tests. Mutable model objects remain caller-synchronized.
+
+## [0.3.6.1] - 2026-12-03
+
+- Reject unsupported legacy inner ciphers before KDF admission and challenge-response device access. Clear replaced legacy header key buffers, failed header reads and temporary legacy header serialization buffers.
+- Make internal block streams terminal after integrity, framing or write failures; preserve the original write failure category and prevent a failed writer from emitting a success terminator on retry.
+- Clear over-budget decoded bytes and refuse continuation after a decoded payload limit failure.
+- Add security regression cases for both block framings, I/O fault injection, resource limits and early header validation; retain existing algorithms, public API and coverage thresholds.
+
 ## [0.3.6] - 2026-12-03
 
 - Harden sensitive in-memory streams: clear abandoned allocations and truncated data, and avoid uncleared pooled copies for span I/O.

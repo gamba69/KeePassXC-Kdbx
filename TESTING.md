@@ -100,3 +100,7 @@ The optional `scripts/benchmark.ps1` runs a matched-compression attachment matri
 ## Final QA regression checks
 
 `FinalAuditTests` exercises buffer replacement, truncation and disposal (including aliased span input), strict password and Variant Dictionary encoding, rejection of malformed protected/unprotected strings with no source-file replacement or temporary file left behind, invalid XML control characters and encrypted 3.1/4.0/4.1 round trips containing mixed line endings and Unicode. All inputs are synthetic. Run the ordinary full `build.bat` to obtain current unit and integration results, strict coverage, Native AOT smoke, dependency inventory and package-consumer validation. No coverage thresholds, build flags or dependency graphs are changed by these checks. A previous Compatibility Tester report is evidence for its exact tested version only; rerun the external matrix for a release candidate.
+
+### Failed stream regression checks
+
+`SecurityAuditTests` exercises irreversible block read/write failure for legacy hashed and authenticated framing, trailing and prematurely checked terminators, injected target write and flush faults, decoded-budget overflow and early rejection of an unsupported legacy stream algorithm before device access. It also checks clearing of replaced legacy header key material. These cases run as part of the existing unit suite; no additional build mode or external device is required.

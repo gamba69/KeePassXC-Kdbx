@@ -363,16 +363,17 @@ public sealed class QualityAssuranceTests
                 if (!release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("QA commit barrier timed out.");
             };
             Task saving = db.SaveAsAsync(path);
-            Task? disposing = null;
+            Task<Exception?>? disposing = null;
             try
             {
                 Assert.True(reached.Wait(TimeSpan.FromSeconds(15)));
                 Assert.Equal(KdbxErrorCode.Conflict, Assert.Throws<KdbxException>(() => db.SaveAs(path)).Code);
                 Assert.False(File.Exists(path));
-                var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                disposing = Task.Run(() => { started.SetResult(true); db.Dispose(); });
-                await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
-                Assert.False(disposing.IsCompleted);
+                // Disposal must reject active work without waiting for the commit barrier.
+                disposing = Task.Run<Exception?>(() => Record.Exception(db.Dispose));
+                var error = await disposing.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Equal(KdbxErrorCode.Conflict, Assert.IsType<KdbxException>(error).Code);
+                Assert.False(File.Exists(path));
             }
             finally
             {
@@ -381,6 +382,9 @@ public sealed class QualityAssuranceTests
                 if (disposing is not null) await disposing;
             }
             Assert.True(File.Exists(path));
+            Assert.NotNull(db.RootGroup);
+            db.Dispose();
+            db.Dispose();
             Assert.Throws<ObjectDisposedException>(() => _ = db.RootGroup);
         }
         finally { Directory.Delete(dir, true); }

@@ -68,7 +68,12 @@ public sealed class KdbxDatabase : IDisposable
     private Action<KdbxOperationProgress>? _activeDetailedProgress;
     private Guid _operationId;
     private long _operationStart;
-    [ThreadStatic] private static bool _inFileOperation;
+    private sealed class OperationContext
+    {
+        internal volatile bool Active = true;
+    }
+
+    private static readonly AsyncLocal<OperationContext?> CurrentOperation = new();
 
     /// <summary>Optional synchronous progress callback. Counts are bytes per stage (zero for non-byte stages).
     /// Do not modify the database, dispose it or start library operations from the callback.
@@ -120,17 +125,46 @@ public sealed class KdbxDatabase : IDisposable
 
     internal void MarkUnsupportedContent() => HasUnsupportedContent = true;
 
-    // Serialize operations on one database; callers must also avoid mutating the exposed model during I/O.
-    private void RunOperation(Action action, CancellationToken ct = default)
+    // Reserve before scheduling a worker; never hold this gate during I/O or callbacks.
+    private void ReserveOperation()
     {
-        if (_inFileOperation || !Monitor.TryEnter(_operationGate))
+        if (CurrentOperation.Value?.Active == true)
             throw new KdbxException(KdbxErrorCode.Conflict);
-        try
+        lock (_operationGate)
         {
             EnsureActive();
             if (_operationActive) throw new KdbxException(KdbxErrorCode.Conflict);
             _operationActive = true;
-            _inFileOperation = true;
+        }
+    }
+
+    private void ReleaseOperation()
+    {
+        lock (_operationGate) _operationActive = false;
+    }
+
+    private void RunOperation(Action action, CancellationToken ct = default)
+    {
+        ReserveOperation();
+        try { ExecuteOperation(action, ct); }
+        finally { ReleaseOperation(); }
+    }
+
+    private async Task RunOperationAsync(Action action, CancellationToken ct)
+    {
+        ReserveOperation();
+        // Even pre-cancelled accepted operations deliver their terminal notification.
+        try { await Task.Run(() => ExecuteOperation(action, ct)).ConfigureAwait(false); }
+        finally { ReleaseOperation(); }
+    }
+
+    private void ExecuteOperation(Action action, CancellationToken ct)
+    {
+        var previous = CurrentOperation.Value;
+        var context = new OperationContext();
+        CurrentOperation.Value = context;
+        try
+        {
             _activeProgress = Progress;
             _activeDetailedProgress = DetailedProgress;
             _operationId = Guid.NewGuid();
@@ -166,11 +200,14 @@ public sealed class KdbxDatabase : IDisposable
             {
                 _activeProgress = null;
                 _activeDetailedProgress = null;
-                _operationActive = false;
-                _inFileOperation = false;
             }
         }
-        finally { Monitor.Exit(_operationGate); }
+        finally
+        {
+            // Captured execution contexts must not retain an active marker after completion.
+            context.Active = false;
+            CurrentOperation.Value = previous;
+        }
     }
 
     internal CompositeKey Key => _key;
@@ -288,12 +325,16 @@ public sealed class KdbxDatabase : IDisposable
     public static KdbxDatabase CreateWithKey(CompositeKey key, KdbxSettings? settings = null)
     {
         var db = new KdbxDatabase(key);
-        db.Settings = settings ?? new KdbxSettings();
-        db.Version = db.Settings.SaveVersionMode == KdbxSaveVersionMode.Explicit && db.Settings.TargetVersion is { } target
-            ? target : db.Settings.SaveVersionMode == KdbxSaveVersionMode.Latest ? KdbxFormatCapabilities.Latest : KdbxFormatCapabilities.ForGeneration(db.Settings.Format);
-        db._data = new DatabaseData(new Metadata(), new Group { Name = "Root" });
-        db.RootGroup.SetDatabase(db);
-        return db;
+        try
+        {
+            db.Settings = settings ?? new KdbxSettings();
+            db.Version = db.Settings.SaveVersionMode == KdbxSaveVersionMode.Explicit && db.Settings.TargetVersion is { } target
+                ? target : db.Settings.SaveVersionMode == KdbxSaveVersionMode.Latest ? KdbxFormatCapabilities.Latest : KdbxFormatCapabilities.ForGeneration(db.Settings.Format);
+            db._data = new DatabaseData(new Metadata(), new Group { Name = "Root" });
+            db.RootGroup.SetDatabase(db);
+            return db;
+        }
+        catch { db.Dispose(); throw; }
     }
 
     // ── Read / Write ──────────────────────────────────────────────────────────
@@ -307,12 +348,17 @@ public sealed class KdbxDatabase : IDisposable
     /// <returns>The opened database.</returns>
     /// <exception cref="IOException">The database or key file cannot be read.</exception>
     /// <exception cref="KdbxException">The database is malformed, unsupported, exceeds limits, or cannot be authenticated.</exception>
-    public static KdbxDatabase Open(string path, string password, string? keyFile = null)
+    public static KdbxDatabase Open(string path, string password, string? keyFile = null) =>
+        OpenWithPassword(path, password, keyFile, CancellationToken.None);
+
+    /// <summary>Opens a password-protected database with cooperative cancellation.</summary>
+    public static KdbxDatabase OpenWithPassword(string path, string password, string? keyFile = null, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var db = keyFile != null
                ? new KdbxDatabase(path, password, keyFile)
                : new KdbxDatabase(path, password);
-        try { db.Open(); return db; }
+        try { db.Open(ct); return db; }
         catch { db.Dispose(); throw; }
     }
 
@@ -322,7 +368,35 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="InvalidOperationException">No file path is associated with the database.</exception>
     /// <exception cref="IOException">The database file cannot be read.</exception>
     /// <exception cref="KdbxException">The database is malformed, unsupported, exceeds limits, or cannot be authenticated.</exception>
-    public void Open() => RunOperation(() => OpenCore(CancellationToken.None));
+    public void Open() => Open(CancellationToken.None);
+
+    /// <summary>Opens the associated file with cooperative cancellation.</summary>
+    public void Open(CancellationToken ct) => RunOperation(() => OpenCore(ct), ct);
+
+    /// <summary>Opens a file with a caller-owned composite key; the returned database owns its snapshot.</summary>
+    public static KdbxDatabase OpenWithKey(string path, CompositeKey key, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var db = new KdbxDatabase(path, key);
+        try { db.Open(ct); return db; }
+        catch { db.Dispose(); throw; }
+    }
+
+    /// <summary>Opens a password-protected file asynchronously and disposes the database if opening fails.</summary>
+    public static async Task<KdbxDatabase> OpenWithPasswordAsync(string path, string password, string? keyFile = null, CancellationToken ct = default)
+    {
+        if (CurrentOperation.Value?.Active == true) throw new KdbxException(KdbxErrorCode.Conflict);
+        return await Task.Run(() => OpenWithPassword(path, password, keyFile, ct), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Opens a file asynchronously using an independent snapshot of the caller's key.</summary>
+    public static async Task<KdbxDatabase> OpenWithKeyAsync(string path, CompositeKey key, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var db = new KdbxDatabase(path, key);
+        try { await db.OpenAsync(ct).ConfigureAwait(false); return db; }
+        catch { db.Dispose(); throw; }
+    }
 
     private void OpenCore(CancellationToken ct)
     {
@@ -383,10 +457,10 @@ public sealed class KdbxDatabase : IDisposable
     /// No file path is associated with the database, or the settings are invalid for the selected format.
     /// </exception>
     /// <exception cref="IOException">The database file cannot be written.</exception>
-    public void Save()
-    {
-        RunOperation(() => SaveTo(RequirePath(), CancellationToken.None));
-    }
+    public void Save() => Save(CancellationToken.None);
+
+    /// <summary>Saves the tracked file with cooperative cancellation before commit.</summary>
+    public void Save(CancellationToken ct) => RunOperation(() => SaveTo(RequirePath(), ct), ct);
 
     /// <summary>
     /// Saves the database to a new path, refusing to replace an unrelated existing file.
@@ -394,10 +468,10 @@ public sealed class KdbxDatabase : IDisposable
     /// <param name="path">The destination file path.</param>
     /// <exception cref="InvalidOperationException">The settings are invalid for the selected format.</exception>
     /// <exception cref="IOException">The database file cannot be written.</exception>
-    public void SaveAs(string path)
-    {
-        RunOperation(() => SaveTo(path, CancellationToken.None));
-    }
+    public void SaveAs(string path) => SaveAs(path, CancellationToken.None);
+
+    /// <summary>Saves to a new path with cooperative cancellation before commit.</summary>
+    public void SaveAs(string path, CancellationToken ct) => RunOperation(() => SaveTo(path, ct), ct);
 
     /// <summary>
     /// Asynchronously opens the database from <see cref="FileInfo"/>.
@@ -408,10 +482,8 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="IOException">The database file cannot be read.</exception>
     /// <exception cref="KdbxException">The database is malformed, unsupported, exceeds limits, or cannot be authenticated.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-    public async Task OpenAsync(CancellationToken ct = default)
-    {
-        await Task.Run(() => RunOperation(() => OpenCore(ct), ct)).ConfigureAwait(false);
-    }
+    public Task OpenAsync(CancellationToken ct = default) =>
+        RunOperationAsync(() => OpenCore(ct), ct);
 
     /// <summary>
     /// Asynchronously saves the database to <see cref="FileInfo"/>.
@@ -423,10 +495,8 @@ public sealed class KdbxDatabase : IDisposable
     /// </exception>
     /// <exception cref="IOException">The database file cannot be written.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-    public async Task SaveAsync(CancellationToken ct = default)
-    {
-        await Task.Run(() => RunOperation(() => SaveTo(RequirePath(), ct), ct)).ConfigureAwait(false);
-    }
+    public Task SaveAsync(CancellationToken ct = default) =>
+        RunOperationAsync(() => SaveTo(RequirePath(), ct), ct);
 
     /// <summary>
     /// Asynchronously saves to a new path, refusing to replace an unrelated existing file.
@@ -437,10 +507,8 @@ public sealed class KdbxDatabase : IDisposable
     /// <exception cref="InvalidOperationException">The settings are invalid for the selected format.</exception>
     /// <exception cref="IOException">The database file cannot be written.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-    public async Task SaveAsAsync(string path, CancellationToken ct = default)
-    {
-        await Task.Run(() => RunOperation(() => SaveTo(path, ct), ct)).ConfigureAwait(false);
-    }
+    public Task SaveAsAsync(string path, CancellationToken ct = default) =>
+        RunOperationAsync(() => SaveTo(path, ct), ct);
 
     /// <summary>Returns the selected output wire version for the current model and settings.
     /// Does not perform I/O. A selected version is not a guarantee of save compatibility.</summary>
@@ -503,15 +571,23 @@ public sealed class KdbxDatabase : IDisposable
     /// <summary>Exports only the typed model into a new encrypted file. Requires AllowDataLoss and explicit acknowledgment
     /// after inspecting GetCompatibilityReport(true). Unsupported or ambiguous input, unknown cryptographic headers,
     /// invalid typed content and existing destinations are refused. The original database state is not changed.</summary>
-    public void ExportWithDataLoss(string path, bool acknowledgeDataLoss)
+    public void ExportWithDataLoss(string path, bool acknowledgeDataLoss) =>
+        ExportWithDataLoss(path, acknowledgeDataLoss, CancellationToken.None);
+
+    /// <summary>Exports the typed projection with cooperative cancellation before commit.</summary>
+    public void ExportWithDataLoss(string path, bool acknowledgeDataLoss, CancellationToken ct) =>
+        RunOperation(() => ExportCore(path, acknowledgeDataLoss, ct), ct);
+
+    /// <summary>Asynchronously exports the typed projection without changing the source database.</summary>
+    public Task ExportWithDataLossAsync(string path, bool acknowledgeDataLoss, CancellationToken ct = default) =>
+        RunOperationAsync(() => ExportCore(path, acknowledgeDataLoss, ct), ct);
+
+    private void ExportCore(string path, bool acknowledgeDataLoss, CancellationToken ct)
     {
-        RunOperation(() =>
-        {
-            if (!acknowledgeDataLoss || Settings.CompatibilityPolicy != KdbxCompatibilityPolicy.AllowDataLoss ||
-                !KdbxFormatCapabilities.CanWrite(Version)) throw new KdbxException(KdbxErrorCode.DataLossRisk);
-            using var projection = new PreservedContent();
-            SaveTo(path, CancellationToken.None, projection);
-        });
+        if (!acknowledgeDataLoss || Settings.CompatibilityPolicy != KdbxCompatibilityPolicy.AllowDataLoss ||
+            !KdbxFormatCapabilities.CanWrite(Version)) throw new KdbxException(KdbxErrorCode.DataLossRisk);
+        using var projection = new PreservedContent();
+        SaveTo(path, ct, projection);
     }
 
     private string RequirePath() => FileInfo?.FullName ?? throw new InvalidOperationException("No file path set.");
@@ -601,6 +677,7 @@ public sealed class KdbxDatabase : IDisposable
     /// <summary>
     /// Releases sensitive key material and database data held by this instance.
     /// </summary>
+    /// <exception cref="KdbxException">An operation is active; await it before disposing.</exception>
     public void Dispose()
     {
         lock (_operationGate)
@@ -611,6 +688,8 @@ public sealed class KdbxDatabase : IDisposable
             Dispose(true);
             _fileFingerprint = null;
             _fingerprintPath = null;
+            Progress = null;
+            DetailedProgress = null;
         }
         GC.SuppressFinalize(this);
     }

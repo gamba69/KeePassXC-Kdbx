@@ -122,7 +122,12 @@ internal class KdbxHeader : IHeader
     public static KdbxHeader Read(BinaryReader reader)
     {
         var h = new KdbxHeader();
+        try { return ReadCore(reader, h); }
+        catch { h.ClearLegacyMaterial(); throw; }
+    }
 
+    private static KdbxHeader ReadCore(BinaryReader reader, KdbxHeader h)
+    {
         h.Signature = Signature.Read(reader);
         if (h.Signature != ValidSignature)
             throw new FormatException("Invalid KDBX file signatures.");
@@ -197,6 +202,9 @@ internal class KdbxHeader : IHeader
             TransformSeed is null || !fields.Contains(FieldId.TransformRounds) || StreamStartBytes is null ||
             ProtectedStreamKey is not { Length: > 0 } || !fields.Contains(FieldId.InnerRandomStreamId))
             throw new InvalidDataException("Missing required KDBX cryptographic parameter.");
+        // Reject an unsupported legacy stream before expensive key derivation or hardware access.
+        if (!IsVersion4 && InnerRandomStreamId is not (ProtectedStreamAlgorithm.Salsa20 or ProtectedStreamAlgorithm.ChaCha20))
+            throw new NotSupportedException("Unsupported inner stream algorithm.");
     }
 
     // ── IHeader ───────────────────────────────────────────────────────────────
@@ -266,7 +274,15 @@ internal class KdbxHeader : IHeader
     public void SetInnerStream(ProtectedStreamAlgorithm algorithm, byte[] key)
     {
         InnerRandomStreamId = algorithm;
+        if (ProtectedStreamKey is { } previous && !ReferenceEquals(previous, key))
+            CryptographicOperations.ZeroMemory(previous);
         ProtectedStreamKey = key;
+    }
+
+    internal void ClearLegacyMaterial()
+    {
+        if (ProtectedStreamKey is { } key) CryptographicOperations.ZeroMemory(key);
+        if (StreamStartBytes is { } start) CryptographicOperations.ZeroMemory(start);
     }
 
     // ── Serialization ─────────────────────────────────────────────────────────
