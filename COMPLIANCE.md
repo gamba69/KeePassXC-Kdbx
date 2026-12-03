@@ -1,6 +1,6 @@
 # KDBX format compliance matrix
 
-This is the implementation inventory for KeePassXC.Kdbx. It distinguishes implemented behavior, conservative refusal, and pending fidelity work. A feature marked implemented has code and regression coverage; it is not an assertion of independent interoperability or successful execution on every platform. The external interoperability gate is still open.
+This is the implementation inventory for KeePassXC.Kdbx. It distinguishes implemented behavior, conservative refusal, and pending fidelity work. A feature marked implemented has code and regression coverage; it is not an assertion of independent interoperability or successful execution on every platform. Independent CLI evidence is available for the tested subset (see External interoperability evidence); current-revision execution and manual hardware/application scenarios remain unverified.
 
 ## Normative references and scope
 
@@ -62,7 +62,7 @@ Legend: R = read, W = write, P = preserve semantic value across saves, G = regen
 
 Resource limits from the 0.2 branch are deliberate implementation constraints, not the full numeric ranges permitted by the format. The current Argon2 implementation requires byte memory values divisible by 1024, bounded salt length, and local work limits. Arbitrary external encryption/KDF plugins are not supported. Complete interoperability with KeePass/KeePassXC versions and plugins requires external fixtures and validation.
 
-## XML inventory (0.3.2)
+## XML inventory
 
 Typed model support has expanded; this is not yet certification of arbitrary databases. The forward reader traverses document, group, entry and history containers without XDocument. The writer emits those containers via XmlWriter. Local XElement fragments still map scalar fields, metadata excluding the streamed legacy binary pool, and individual composite values. Direct opaque extensions and supported attributes on structural containers now have same-version preservation; other unknown XML remains guarded.
 
@@ -122,7 +122,7 @@ Unreferenced pool objects are kept individually with their protection bit, even 
 | Typed reference integrity | GetReferenceIssues reports invalid live/icon/deletion identifiers, stale group/icon/UI links and history UUID discrepancies without modifying data | Stale links can be legitimate; advisory, not a plugin-level referential-integrity guarantee |
 | Unknown outer/inner fields | Existing refusal policy, with Header.UnsupportedContent diagnostic for readable unsupported headers | Unknown cryptographic field semantics cannot safely be copied across regenerated seeds/keys |
 
-Nested opaque anchors are checked before save when identifiable from the model; the emitter also verifies all anchored fields against generated XML before the atomic replacement. `Content.PreservedNestedAnchorMissing` is a preflight barrier. Existing format limits and protection against unknown protected structures remain in force. The independent interoperability gate is open.
+Nested opaque anchors are checked before save when identifiable from the model; the emitter also verifies all anchored fields against generated XML before the atomic replacement. `Content.PreservedNestedAnchorMissing` is a preflight barrier. Existing format limits and protection against unknown protected structures remain in force. Independent CLI evidence covers selected round trips, not all opaque content or plugin semantics.
 
 ### Compatibility policy and export
 
@@ -136,7 +136,7 @@ Nested opaque anchors are checked before save when identifiable from the model; 
 | Preserve | Trusted registered declarations for exact namespaced, unprotected, reference-free direct XML fragments | No arbitrary header copying, content transformation, plugin parsing, or protected/nested extension conversion |
 | AllowDataLoss | Explicit typed-model export to new encrypted path, separate from Save and SaveAs | Only retained opaque XML/pool data and presentation metadata can be omitted; unsupported/ambiguous input and unknown header fields still block export |
 
-`GetCompatibilityReport` returns structural, non-secret diagnostics, including owner UUIDs when available. It is not a full per-node loss manifest, and does not replace mandatory model validation. The extension interface is a narrow, explicit Native AOT-compatible declaration rather than a general plugin execution engine. Unknown header/KDF semantics remain fail-closed under every policy. No authentication, integrity, or resource-limit bypass is provided. Independent application interoperability remains a release gate.
+`GetCompatibilityReport` returns structural, non-secret diagnostics, including owner UUIDs when available. It is not a full per-node loss manifest, and does not replace mandatory model validation. The extension interface is a narrow, explicit Native AOT-compatible declaration rather than a general plugin execution engine. Unknown header/KDF semantics remain fail-closed under every policy. No authentication, integrity, or resource-limit bypass is provided. Independent application interoperability beyond the tested subset remains a release gate.
 
 ## Credential and extension inventory
 
@@ -153,3 +153,13 @@ References: [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238), [KeePass OTP fie
 ## External interoperability evidence
 
 The separate Compatibility Tester implements a selected independent external CLI matrix and five manual scenarios. It records PASS, FAIL and NOT TESTED for the tested versions and configurations. A successful local packaged-tool smoke test does not establish external interoperability. OnlyKey transport, exhaustive independent KeePass 2 creation, actual KeeShare synchronization, SSH agent operation, browser authentication and hardware certification are not implied by the matrix; actual manual and external results remain required. See [tester guide](tools/KeePassXC.Kdbx.CompatibilityTester/README.md).
+
+### Recorded external results
+
+The report from the external Compatibility Tester run on Windows (2026-12-02, library 0.3.5.5, KeePassXC 2.8.0, KeePass 2.62, KPScript 2.62) contains 101 PASS, 0 FAIL and 23 NOT TESTED individual records, excluding the aggregate row. These are historical observations for the tested executable, not a fresh execution of the current library. They include 54 KeePassXC cases, 34 KeePass 2 cases, nine version-conversion cases, two external fixture cases and two successful preflight checks. The 23 untested records include 16 cipher combinations excluded from the stock KeePass 2 matrix, independent KeePass 2 database creation, and six manual/device records.
+
+KeePassXC round trips retained 3.1, 4.0 and 4.1, including 4.1 group tags and QualityCheck. KeePass 2 opened and rewrote the tested AES 3.1 inputs as 4.0, while its tested 4.0/4.1 cases retained their version. Both applications passed the tested key-file combinations. The separate library conversion cases passed; those are not independent CLI checks for every conversion. TOTP and stored credential-carrier checks passed for KeePassXC; actual WebAuthn and hardware were not tested. A stock KeePass 2 cipher exclusion does not establish compatibility with a plugin.
+
+### Text fidelity and validation
+
+Variant-dictionary strings are strictly encoded and decoded as UTF-8. Typed model text is validated before key derivation on save. Protected string values use strict UTF-8 and ordinary XML values must be valid XML 1.0 text. The writer entitizes carriage returns instead of replacing or normalizing them. These changes are covered by synthetic regression cases for all writable versions, pending execution on the current revision. No claim of full arbitrary XML fidelity follows from them.

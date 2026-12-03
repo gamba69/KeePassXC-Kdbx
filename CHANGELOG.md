@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.6] - 2026-12-03
+
+- Harden sensitive in-memory streams: clear abandoned allocations and truncated data, and avoid uncleared pooled copies for span I/O.
+- Refuse malformed UTF-16 passwords, protected strings and variant-dictionary text instead of substituting replacement characters; validate typed XML text before key derivation and preserve carriage returns on write.
+- Add regression tests for allocation lifetime, overlapping span writes, invalid text, atomic save refusal and mixed-newline round trips across all writable wire versions.
+- Reconcile compliance and security documentation with recorded independent CLI interoperability evidence; distinguish current implementation checks from pending release validation.
+
 ## [0.3.5.6] - 2026-12-03
 
 - Replace the Compatibility Tester GUI framework with native Windows controls and source-generated Win32 interop; keep the existing automated and manual test logic.

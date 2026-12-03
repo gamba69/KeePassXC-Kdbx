@@ -76,7 +76,7 @@ internal static class WriteModelValidation
                 foreach (var (key, value) in entry.Strings)
                 {
                     ChargeText(key);
-                    ChargeText(value.Value);
+                    ChargeText(value.Value, value.Protected);
                 }
                 foreach (var binary in entry.Binaries)
                 {
@@ -111,11 +111,12 @@ internal static class WriteModelValidation
             }
         }
 
-        void ChargeText(string? value)
+        void ChargeText(string? value, bool protectedValue = false)
         {
             ct.ThrowIfCancellationRequested();
             if ((textCharacters += value?.Length ?? 0) > limits.MaxXmlCharacters)
                 throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX model text budget exceeded.");
+            if (value is not null) StrictText.Validate(value, protectedValue);
         }
 
         void Charge(byte[] data)

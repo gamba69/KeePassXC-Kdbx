@@ -92,9 +92,72 @@ internal static class BoundedInput
     }
 }
 
-// MemoryStream owns the internal buffer. Wipe its entire allocated capacity on disposal.
+// MemoryStream owns the internal buffer. Wipe replaced allocations, truncated
+// content, and the entire current capacity on disposal.
 internal sealed class SensitiveMemoryStream : MemoryStream
 {
+    public override int Capacity
+    {
+        get => base.Capacity;
+        set
+        {
+            // MemoryStream growth through Write/WriteByte/SetLength uses this setter.
+            // Preserve the old allocation if the resize fails; never wipe live data.
+            byte[] previous = GetBuffer();
+            base.Capacity = value;
+            if (!ReferenceEquals(previous, GetBuffer()))
+                CryptographicOperations.ZeroMemory(previous);
+        }
+    }
+
+    public override void SetLength(long value)
+    {
+        long previousLength = Length;
+        base.SetLength(value);
+        if (value < previousLength)
+            CryptographicOperations.ZeroMemory(GetBuffer().AsSpan((int)value, (int)(previousLength - value)));
+    }
+
+    // Avoid Stream's subclass fallback, which rents a temporary array for span
+    // I/O and returns it without clearing it. This stream always has origin zero.
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+        ValidateBufferArguments(buffer, offset, count);
+        Write(buffer.AsSpan(offset, count));
+    }
+
+    public override void Write(ReadOnlySpan<byte> buffer)
+    {
+        long position = Position;
+        long end = position + buffer.Length;
+        if (end > int.MaxValue) throw new IOException("Sensitive stream is too long.");
+        if (end > Length)
+        {
+            // A caller can hold a span over our buffer. Growth/truncation may
+            // wipe that allocation before the source bytes are copied.
+            if (buffer.Overlaps(GetBuffer().AsSpan()))
+            {
+                byte[] copy = buffer.ToArray();
+                try { Write(copy.AsSpan()); }
+                finally { CryptographicOperations.ZeroMemory(copy); }
+                return;
+            }
+            SetLength(end);
+        }
+        buffer.CopyTo(GetBuffer().AsSpan((int)position));
+        Position = end;
+    }
+
+    public override int Read(Span<byte> buffer)
+    {
+        long position = Position;
+        int count = (int)Math.Min(buffer.Length, Math.Max(0, Length - position));
+        if (count == 0) return 0;
+        GetBuffer().AsSpan((int)position, count).CopyTo(buffer);
+        Position = position + count;
+        return count;
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing && TryGetBuffer(out var segment) && segment.Array is { } buffer)

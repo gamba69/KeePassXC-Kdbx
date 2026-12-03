@@ -75,13 +75,16 @@ public class CompositeKey : IDisposable
     /// </summary>
     /// <param name="password">The database password.</param>
     /// <returns>This instance, for fluent composition.</returns>
+    /// <exception cref="KdbxException">The password contains malformed UTF-16.</exception>
     public CompositeKey AddPassword(string password)
     {
         lock (_gate)
         {
             EnsureActive();
             ArgumentNullException.ThrowIfNull(password);
-            byte[] bytes = Encoding.UTF8.GetBytes(password);
+            byte[] bytes;
+            try { bytes = StrictText.Encode(password); }
+            catch (InvalidDataException) { throw new KdbxException(KdbxErrorCode.Credential); }
             try { _components.Add(SHA256.HashData(bytes)); }
             finally { CryptographicOperations.ZeroMemory(bytes); }
             return this;

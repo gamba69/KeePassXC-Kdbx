@@ -85,12 +85,12 @@ internal class VariantMap
                 case bool b: type = 0x08; val = [b ? (byte)1 : (byte)0]; break;
                 case int i: type = 0x0C; val = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(val, i); break;
                 case long l: type = 0x0D; val = new byte[8]; BinaryPrimitives.WriteInt64LittleEndian(val, l); break;
-                case string s: type = 0x18; val = Encoding.UTF8.GetBytes(s); break;
+                case string s: type = 0x18; val = StrictText.Encode(s); break;
                 case byte[] b: type = 0x42; val = b; break;
                 default: throw new NotSupportedException($"Unsupported variant type: {value.GetType()}");
             }
 
-            byte[] keyBytes = Encoding.UTF8.GetBytes(key);
+            byte[] keyBytes = StrictText.Encode(key);
             writer.Write(type);
             writer.Write((uint)keyBytes.Length);
             writer.Write(keyBytes);

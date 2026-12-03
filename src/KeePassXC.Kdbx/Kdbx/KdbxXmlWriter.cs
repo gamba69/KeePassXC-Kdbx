@@ -46,7 +46,7 @@ internal class KdbxXmlWriter
         if (_binaryPool.Count > limits.MaxBinaries) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "KDBX binary address limit exceeded.");
         using var text = new StreamWriter(stream, new UTF8Encoding(false, true), 16 * 1024, leaveOpen: true);
         using var bounded = new BudgetTextWriter(text, limits.MaxXmlCharacters, ct);
-        using var writer = XmlWriter.Create(bounded, new XmlWriterSettings { CloseOutput = false, Indent = false });
+        using var writer = XmlWriter.Create(bounded, new XmlWriterSettings { CloseOutput = false, Indent = false, NewLineHandling = NewLineHandling.Entitize });
         int depth = 0;
         long nodes = 0;
         Charge(0); // XML declaration
@@ -223,7 +223,7 @@ internal class KdbxXmlWriter
             // Called in actual nested sibling order, including opaque slots.
             if (field.Name == "String" && value.Name == "Value" && (string?)value.Attribute("Protected") == "True")
             {
-                byte[] plain = Encoding.UTF8.GetBytes(value.Value);
+                byte[] plain = StrictText.Encode(value.Value);
                 try
                 {
                     byte[] cipher = _ps.Process(plain);
