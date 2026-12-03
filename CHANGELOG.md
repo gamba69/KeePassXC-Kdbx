@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.2] - 2026-12-03
+
+- Pin the .NET SDK to 10.0.403 in global.json, disabling roll-forward, to match the committed 10.0.14 ILLink and Native AOT dependency graphs. CI and both release workflows install the SDK selected by the checked-out source's global.json. Keep locked restores and dependency auditing enabled.
+- Update build prerequisites and the package installation example. GitHub Pages must be enabled separately in repository settings; the documentation generator is unchanged.
+
 ## [0.4.1] - 2026-12-03
 
 - Remove the maintainer release procedure from the repository, documentation website, NuGet package and portable distribution. Keep release automation and verification unchanged.

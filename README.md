@@ -15,7 +15,7 @@ This is the independent 0.4 release line, not a 1.0 stability or security certif
 Install the published package in a .NET 10 project (after the release has been published to NuGet.org):
 
 ```sh
-dotnet add package KeePassXC.Kdbx --version 0.4.1
+dotnet add package KeePassXC.Kdbx --version 0.4.2
 ```
 
 ## Safe file operations
@@ -26,7 +26,7 @@ dotnet add package KeePassXC.Kdbx --version 0.4.1
 
 ## Build
 
-Prerequisites: .NET 10 SDK, Windows x64 and Visual Studio C++ build tools (Desktop development with C++) for Native AOT. Run:
+Prerequisites: .NET SDK selected by `global.json` (exactly 10.0.403 for this revision), Windows x64 and Visual Studio C++ build tools (Desktop development with C++) for Native AOT. Install the pinned SDK side by side with any newer SDK; roll-forward is disabled so SDK-provided dependencies remain consistent with the reviewed lock files. Run:
 
 ```bat
 build.bat
