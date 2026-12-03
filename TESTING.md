@@ -1,5 +1,29 @@
 # Test strategy
 
+## Recorded full-build evidence (0.3.6.10, 2026-12-03)
+
+Source: maintainer-supplied `artifacts/test-results` archive; .NET SDK 10.0.403, Windows build 26100. Unit 727/727, integration 12/12, isolated local NuGet consumer 12/12: 751 successful executions, zero failed or not executed. The packaged Native AOT Compatibility Tester self-test reported PASS with library 0.3.6.10. External KeePassXC, KeePass 2, KPScript and ykman were not installed in that run. These observations apply to the tested version only.
+
+| Coverage group | Covered lines | Observed | Required |
+| --- | ---: | ---: | ---: |
+| Library | 4370/4434 | 98.56% | 85% |
+| Cryptography | 318/323 | 98.45% | 95% |
+| Security | 1068/1078 | 99.07% | 95% |
+| KDBX parsers | 897/921 | 97.39% | 90% |
+| Keys | 259/265 | 97.74% | 90% |
+| File operations | 660/671 | 98.36% | 90% |
+| Public API core | 952/967 | 98.45% | 85% |
+
+Unit branch rate 93.95%; integration branch rate 41.54% (suite-local, not additive). Union line coverage increased from 4305/4434 to 4370/4434; 64 executable lines remain unhit. All required gates passed. The 99% cryptography and 94% unit-branch aspirational targets were not met; they are not build requirements. Remaining gaps include active Argon2 cancellation, exceptional I/O and defensive branches. Do not add meaningless tests or exclusions merely to reach 100%.
+
+## Release validation checklist
+
+1. Run `build.bat` on the exact candidate on the supported Windows x64 toolchain. Retain complete TRX, Cobertura, dependency and benchmark reports. Quick mode is not a strict coverage gate.
+2. Confirm zero failed tests, all required line-coverage thresholds, reproducible portable DLL on the same host, Native AOT smoke, and isolated local package-consumer tests. Review lock files and advisory inventory; no source-level dependency audit is implied.
+3. Verify the NuGet package, both ZIPs and SHA-256 sidecars. Inspect the actual artifacts; test the portable tester GUI separately. Do not publish a candidate that failed validation.
+4. Run the current-version independent CLI matrix and relevant manual scenarios; record application/device versions and PASS/FAIL/NOT TESTED. Historical external reports and internal round trips cannot replace current external verification.
+5. Review SECURITY.md and COMPLIANCE.md limitations for the intended integration. Keep backups, use synthetic fixtures and do not claim full format fidelity, hardware certification or independent security certification.
+
 `build.bat` runs inherited xUnit tests, security and compatibility regression tests, public API integration tests and a separate Native AOT executable. Inherited tests cover models, key files (including XML v2), cryptographic ciphers, versions, read/write, attachments and other properties. Original encrypted fixtures remain byte-identical and retain their documented public test password. The inherited manually skipped diagnostic that printed raw keys and deliberately failed has been removed.
 
 ## Security regressions

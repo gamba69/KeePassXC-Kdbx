@@ -1,5 +1,11 @@
 # Architecture
 
+## Current implementation boundaries
+
+The file-operation lifetime gate reserves the instance before dispatch and does not hold a monitor across I/O or callbacks. An active operation rejects competing operations and disposal with `Conflict`. Shared admission separately limits running file operations, KDFs and requested Argon2 memory. The model is mutable and requires host-side serialization.
+
+The live-entry index maintains object identity and UUID buckets, updated on UUID changes, attach/detach and reload. A UUID bucket with more than one entry is ambiguous; history is excluded. Binary serialization indexes candidates by SHA-256, length and protection flag and confirms equality by exact bytes. Pinned IDs and sparse legacy holes keep their addresses, and orphan multiplicity is preserved. Read-time repeated attachment references materialize independent mutable arrays. Consequently disk deduplication does not bound expanded model memory; resource checks charge each materialized occurrence and retained private snapshots.
+
 The independent .NET 10 library separates the public model and database facade from KDBX framing, XML serialization, credentials and cryptography. It has no UI, host-application or cloud-service dependency. BouncyCastle supplies primitives not provided by the current .NET implementation.
 
 | Area | Responsibility |

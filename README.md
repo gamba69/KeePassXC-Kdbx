@@ -8,7 +8,15 @@ Independent .NET 10 library for reading, creating and writing KeePass KDBX datab
 
 ## Development status
 
-This is an independent pre-release library. The library derives from the MIT-licensed project documented in [UPSTREAM.md](UPSTREAM.md). The library and inherited functional tests are vendored; builds do not retrieve source from that project. Do not use this development version to modify the only copy of a real database. Independent CLI interoperability has been demonstrated for a selected matrix; see [COMPLIANCE.md](COMPLIANCE.md) for its scope and evidence. Full format fidelity, final security review and current-revision Native AOT/regression validation remain release gates.
+This is the independent 0.4 release line, not a 1.0 stability or security certification. The library derives from the MIT-licensed project documented in [UPSTREAM.md](UPSTREAM.md). The library and inherited functional tests are vendored; builds do not retrieve source from that project. Do not use this development version to modify the only copy of a real database. Independent CLI interoperability has been demonstrated for a selected matrix; see [COMPLIANCE.md](COMPLIANCE.md) for its scope and evidence. The full build of 0.3.6.10 passed 727 unit, 12 integration and 12 local NuGet-consumer test executions, with 98.56% union line coverage and a successful packaged Native AOT tester self-test. These are historical results, not validation of a subsequent package. See [TESTING.md](TESTING.md) for the validation evidence, [API.md](API.md) for ownership and cancellation contracts, [ARCHITECTURE.md](ARCHITECTURE.md) for the implementation, [SECURITY.md](SECURITY.md) for the threat model and [PERFORMANCE.md](PERFORMANCE.md) for measured workloads. Full external interoperability and an independent security review are not established.
+
+**Documentation:** [GitHub Pages](https://gamba69.github.io/KeePassXC-Kdbx/) · [GitHub Releases](https://github.com/gamba69/KeePassXC-Kdbx/releases) · [NuGet.org](https://www.nuget.org/packages/KeePassXC.Kdbx).
+
+Install the published package in a .NET 10 project (after the release has been published to NuGet.org):
+
+```sh
+dotnet add package KeePassXC.Kdbx --version 0.4.1
+```
 
 ## Safe file operations
 
@@ -28,7 +36,7 @@ One command performs source validation, restore with direct/transitive NuGet adv
 
 `build.bat` defaults to extended deterministic mutation and stress tests, reproducibility comparison and strict line-coverage gates. Use `build.bat quick` for shorter corpora and non-failing coverage thresholds; all ordinary tests, dependency audit, Native AOT and package-consumer validation still run. The mode and individual test results are shown during execution. Reports are written under `artifacts/test-results/` (TRX, Cobertura, coverage summary, dependency inventory and performance CSV). `test-cases.txt` contains the per-case console results from all three xUnit suites completed so far, including failures. The first restore creates portable and Windows AOT `packages*.lock.json` files; review and commit the source-tree lock files before a release. Subsequent restores are locked. For deliberate dependency updates only, maintainers may run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -UpdateLocks`. This is not a normal build mode. The isolated package consumer lock is a generated artifact, not a source file. No publication is performed.
 
-Outputs: `dist/KeePassXC.Kdbx.<version>.nupkg`, symbols, SHA-256 sidecar, test results under `artifacts/test-results/`, and AOT executable plus synthetic fixtures under `publish/aot-smoke/`. The version is defined only in `Directory.Build.props`.
+Outputs: `dist/KeePassXC.Kdbx.<version>.nupkg`, its symbol package, `dist/KeePassXC-Kdbx-<version>.zip` (portable DLL, XML documentation, NuGet package and documentation), and `dist/KeePassXC-Kdbx-CompatibilityTester-<version>-win-x64.zip` (native tester and notices). The NuGet package and both distribution ZIPs have SHA-256 sidecars. Reports are under `artifacts/test-results/`; the AOT example and synthetic fixtures are under `publish/aot-smoke/`. The build compares packaged documentation with source files and verifies distribution ZIP file contents against their staging trees before producing sidecars. A checksum detects corruption; obtain it from a trusted source, because it is not a digital signature. The build version is defined only in `Directory.Build.props`. `build.bat -NoPause` runs the same full gate without waiting for keyboard input. CI produces unpublished artifacts only.
 
 ## Example
 

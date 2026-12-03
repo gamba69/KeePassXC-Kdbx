@@ -189,9 +189,15 @@ try {
         }
     } finally { $packageZip.Dispose() }
     Copy-Item -LiteralPath $package -Destination $libraryStage
-    foreach ($doc in @('README.md','API.md','ARCHITECTURE.md','COMPLIANCE.md','PERFORMANCE.md','SECURITY.md','TESTING.md','LICENSE','THIRD-PARTY-NOTICES.md','UPSTREAM.md')) { Copy-Item -LiteralPath $doc -Destination $libraryStage }
+    foreach ($doc in @('README.md','API.md','ARCHITECTURE.md','COMPLIANCE.md','PERFORMANCE.md','SECURITY.md','TESTING.md','LICENSE','THIRD-PARTY-NOTICES.md','UPSTREAM.md','CHANGELOG.md')) { Copy-Item -LiteralPath $doc -Destination $libraryStage }
+    $guidePath = 'tools/KeePassXC.Kdbx.CompatibilityTester/README.md'
+    $guideDestination = Join-Path $libraryStage $guidePath
+    New-Item -ItemType Directory -Path (Split-Path -Parent $guideDestination) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root $guidePath) -Destination $guideDestination
     $libraryZip = Join-Path $root "dist/KeePassXC-Kdbx-$version.zip"
     Compress-Archive -Path (Join-Path $libraryStage '*') -DestinationPath $libraryZip -CompressionLevel Optimal
+    & (Join-Path $PSScriptRoot 'verify-distribution.ps1') -Archive $testerZip -Stage $testerOutput
+    & (Join-Path $PSScriptRoot 'verify-distribution.ps1') -Archive $libraryZip -Stage $libraryStage
     foreach ($archive in @($testerZip,$libraryZip)) {
         $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
         [IO.File]::WriteAllText("$archive.sha256", "$archiveHash  $([IO.Path]::GetFileName($archive))`n", [Text.UTF8Encoding]::new($false))

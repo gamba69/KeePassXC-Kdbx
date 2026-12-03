@@ -1,5 +1,14 @@
 # Public API contracts
 
+## Integration checklist
+
+- Use a private synthetic or backed-up vault and `using` for both the database and caller-owned composite key. The instance owns a credential snapshot, not the caller's key or hardware provider.
+- Serialize all model access and file operations. On cancellation, await the accepted operation before disposal; competing calls and active disposal report `Conflict`.
+- For ordinary saves, retain the source wire version unless an explicit compatible target is required. Inspect `GetSaveCompatibilityIssues()` and `GetCompatibilityReport()` before writing; success is not a guarantee of arbitrary extension fidelity.
+- Preserve complete typed fields (including unknown passkey attributes, attachment protection flags and history) when copying supported content. A detached `Clone()` is a typed projection, not an opaque-lossless database transfer.
+- UUID references use XML UUID bytes. The live index tracks identifier edits, attach/detach and reload; duplicate or empty identifiers never resolve arbitrarily. Changing a UUID does not rewrite REF strings. Non-UUID field matching still searches the live entries.
+- A failed read retains the previous model; a pre-commit save failure does not replace the destination. Preserve backups and handle classified errors, ordinary I/O and cancellation separately.
+
 ## Format and data integrity finalization (0.3.6.7)
 
 Each attachment decoded from a shared binary-pool address owns an independent mutable array (empty arrays need no storage). Editing its bytes does not modify another entry, a historical snapshot, or pinned opaque binary data. Disk deduplication remains by value and protection flag. Decoded binary limits charge additional copies and pinned snapshots; write admission conservatively charges each attachment occurrence, including history, plus retained pools and icons. Highly deduplicated files can exceed this expanded-model budget even when their encrypted size is small. Increase limits only for trusted data. Caller-assigned arrays and lists remain mutable and can be deliberately aliased; the library does not promise isolation of arbitrary host-constructed graphs. `Entry.Update`, `Clone` and `RestoreHistory` already copy typed attachment buffers. Detached clones are typed-only: opaque extensions stay with the original owner, and ordinary saves refuse to discard detached opaque owners. No automatic rewrite of unknown plugin references is attempted.

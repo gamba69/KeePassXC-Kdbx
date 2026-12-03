@@ -1,5 +1,31 @@
 # Performance and memory
 
+## Final measured 0.3.6.10 baseline (2026-12-03)
+
+Source: maintainer's full-build test-results archive, .NET SDK 10.0.403, Windows build 26100. No production algorithm changed from 0.3.6.9. These are in-process observations, not isolated cross-version benchmarks.
+
+| Entries | Attachment occurrences | Pool objects | Pool construction (ms) | Pool thread allocations (bytes) | UUID resolution (ms) | UUID thread allocations (bytes) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 256 | 512 | 256 | 2.629 | 135880 | 0.316 | 67584 |
+| 2048 | 4096 | 2048 | 25.587 | 1254936 | 3.451 | 540672 |
+
+Allocations for these probes match 0.3.6.9 exactly. Timing varies between runs; do not infer a regression or speedup without matched repeated isolated measurements.
+
+Medians of three save/open samples per workload (process-wide managed allocation deltas, not peak memory):
+
+| Cipher / format | Compression | Attachment (MiB) | Save (ms) | Open (ms) | Managed allocation delta (MiB) |
+|---|---|---:|---:|---:|---:|
+| Aes256Cbc / Kdbx3 | True | 1 | 152.292 | 23.050 | 1.216 |
+| Aes256Cbc / Kdbx3 | True | 16 | 1710.093 | 386.832 | 16.233 |
+| ChaCha20 / Kdbx4 | False | 1 | 93.816 | 17.894 | 1.338 |
+| ChaCha20 / Kdbx4 | False | 16 | 499.070 | 284.821 | 16.363 |
+| ChaCha20 / Kdbx4 | False | 64 | 1679.018 | 1133.256 | 64.397 |
+| Twofish256Cbc / Kdbx4 | True | 1 | 103.328 | 23.435 | 1.480 |
+| Twofish256Cbc / Kdbx4 | True | 16 | 1154.638 | 373.394 | 16.494 |
+| Twofish256Cbc / Kdbx4 | True | 64 | 4202.114 | 1561.739 | 64.539 |
+
+Largest reported lifetime process peak working set: 802037760 bytes (764.88 MiB). The peak includes previous work in the test host; no per-operation peak, memory leak verdict or relative cipher performance is inferred. Different compression settings and wire versions are not directly comparable.
+
 ## Measured 0.3.6.9 baseline (2026-12-03)
 
 Source: the full-build test-results archive from the maintainer, .NET SDK 10.0.403, Windows. This is a historical observation for 0.3.6.9, not a benchmark result for 0.3.6.10. The build reports 683/683 unit, 12/12 integration and 12/12 package-consumer test executions passed, with zero failures. Union line coverage: 4305/4434 (97.09%); unit branch rate 92.42%, integration branch rate 41.54%. All seven configured line-coverage thresholds passed. The branch rates are suite-local and must not be added or merged by averaging.

@@ -7,7 +7,7 @@
     <Authors>gamba69</Authors>
     <PackageProjectUrl>https://github.com/gamba69/KeePassXC-Kdbx</PackageProjectUrl>
     <RepositoryUrl>https://github.com/gamba69/KeePassXC-Kdbx</RepositoryUrl>
-    <Description>Independent .NET library for reading, creating and writing KDBX password databases.</Description>
+    <Description>Unofficial independent .NET 10 library for reading, creating and writing KDBX password databases. Supports KDBX 3.1, 4.0 and 4.1 output subject to compatibility checks; Native AOT compatible.</Description>
     <PackageTags>keepass;keepassxc;kdbx;cryptography;security;nativeaot</PackageTags>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -19,7 +19,8 @@
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="../../LICENSE;../../README.md;../../UPSTREAM.md;../../THIRD-PARTY-NOTICES.md;../../COMPLIANCE.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE;../../README.md;../../UPSTREAM.md;../../THIRD-PARTY-NOTICES.md;../../COMPLIANCE.md;../../API.md;../../ARCHITECTURE.md;../../SECURITY.md;../../PERFORMANCE.md;../../TESTING.md;../../CHANGELOG.md" Pack="true" PackagePath="/" />
+    <None Include="../../tools/KeePassXC.Kdbx.CompatibilityTester/README.md" Pack="true" PackagePath="tools/KeePassXC.Kdbx.CompatibilityTester/README.md" />
     <PackageReference Include="BouncyCastle.Cryptography" />
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     <InternalsVisibleTo Include="KeePassXC.Kdbx.Tests" />

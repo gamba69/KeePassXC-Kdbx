@@ -1,6 +1,19 @@
 # KDBX format compliance matrix
 
-This is the implementation inventory for KeePassXC.Kdbx. It distinguishes implemented behavior, conservative refusal, and pending fidelity work. A feature marked implemented has code and regression coverage; it is not an assertion of independent interoperability or successful execution on every platform. Independent CLI evidence is available for the tested subset (see External interoperability evidence); current-revision execution and manual hardware/application scenarios remain unverified.
+## Fidelity boundaries for integration
+
+| Concern | Supported contract / boundary |
+| --- | --- |
+| Exact output versions | 3.1, 4.0, 4.1; other minor versions are not writable. |
+| Time precision | KDBX 4 rejects represented fractional seconds regardless of source version; KDBX 3.1 preserves them. |
+| Attachments | Case-sensitive names unique per entry or snapshot; ambiguous duplicates block ordinary writing. Decoded repeated pool references own independent arrays. |
+| REF UUID | Uses wire UUID bytes; duplicate, empty and detached live identifiers do not resolve arbitrarily. History is excluded. |
+| Unknown XML | Retained only at supported boundaries; missing opaque owners or anchors block ordinary saves. Typed clone and explicit typed-only export do not transfer opaque content. |
+| Credential carriers | Storage round trips do not certify authenticator, browser, SSH agent, KeeShare or hardware operation. |
+
+The 0.3.6.10 evidence is recorded in [TESTING.md](TESTING.md). It includes a packaged tester self-test without installed external applications; it is not a rerun of the independent CLI matrix.
+
+This is the implementation inventory for KeePassXC.Kdbx. It distinguishes implemented behavior, conservative refusal, and pending fidelity work. A feature marked implemented has code and regression coverage; it is not an assertion of independent interoperability or successful execution on every platform. Independent CLI evidence is available for the tested subset (see External interoperability evidence); the 0.3.6.10 full-build regression and packaged Native AOT self-test passed. The recorded independent CLI run is for 0.3.5.5, not 0.3.6.10 or later. Manual hardware/application scenarios and a new independent run remain unverified.
 
 ## Normative references and scope
 

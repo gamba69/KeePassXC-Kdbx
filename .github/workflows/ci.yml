@@ -1,0 +1,41 @@
+name: Windows .NET 10 / NativeAOT / NuGet
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build, test, AOT, pack
+        shell: cmd
+        run: build.bat -NoPause
+      - name: Require committed dependency locks
+        shell: pwsh
+        run: |
+          $changes = git status --porcelain --untracked-files=all -- '*packages*.lock.json'
+          if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Dependency locks must be reviewed and committed.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keepassxc-kdbx-unpublished
+          path: |
+            dist/*.nupkg
+            dist/*.snupkg
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: artifacts/test-results/
+          if-no-files-found: warn

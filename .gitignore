@@ -1,5 +1,6 @@
 .vs/
 .idea/
+_site/
 **/bin/
 **/obj/
 artifacts/

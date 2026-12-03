@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.1] - 2026-12-03
+
+- Remove the maintainer release procedure from the repository, documentation website, NuGet package and portable distribution. Keep release automation and verification unchanged.
+
+## [0.4.0] - 2026-12-03
+
+- First public 0.4 release line: independent .NET 10 KDBX library, exact 3.1/4.0/4.1 output policy, conservative loss guards, credential adapters, bounded streaming and Native AOT compatibility tester.
+- Add branch/PR CI and separately authorized immutable GitHub Release and NuGet.org Trusted Publishing workflows, modeled on KeePassXC Cloud Transport. Attach the verified package, both distribution ZIPs and their SHA-256 sidecars. Never publish on a tag push or rebuild during NuGet publication.
+- Publish the English documentation as a static GitHub Pages site generated from the canonical source documents.
+- Keep the runtime, public API, dependencies and full QA thresholds unchanged from 0.3.6.11. External interoperability and independent security review remain limited to the documented evidence.
+
+## [0.3.6.11] - 2026-12-03
+
+- Reconcile public documentation, resource and operation lifetime contracts, index behavior and known interoperability limitations with the implemented library. Record the measured 0.3.6.10 full-build evidence, without claiming a new execution or external certification.
+- Include the complete library documentation and tester guide in the NuGet and library distribution packages. Validate packaged documentation against source bytes, package identity and XML documentation, and verify both distribution archives against their staging trees before emitting SHA-256 sidecars.
+- Keep public API, runtime code, dependency graph, cryptographic parameters and coverage gates unchanged.
+
 ## [0.3.6.10] - 2026-12-03
 
 - Add 44 focused regression scenarios for malformed or unsupported KDF parameters, cancellation and derived-key ownership, malformed key files, model complexity, opaque owner diagnostics, references, auto-type cloning and wire primitives.

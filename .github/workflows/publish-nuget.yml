@@ -1,0 +1,77 @@
+name: NuGet.org / publish verified immutable release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Published immutable GitHub Release (e.g. 0.4.0)'
+        required: true
+        type: string
+      confirmation:
+        description: 'Type PUBLISH to authorize NuGet.org upload'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: publish-nuget-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'PUBLISH'
+    runs-on: ubuntu-latest
+    environment: nuget-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          persist-credentials: false
+      - name: Verify immutable published release and exact assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        shell: pwsh
+        run: |
+          if ($env:CONFIRMATION -cne 'PUBLISH') { throw 'Exact confirmation PUBLISH is required.' }
+          ./.release-tools/scripts/release-check.ps1 -Version $env:RELEASE_VERSION -Phase Published -SourceRoot $env:GITHUB_WORKSPACE
+          New-Item -ItemType Directory -Path dist | Out-Null
+          gh release download $env:RELEASE_VERSION --repo $env:GITHUB_REPOSITORY --dir dist
+          if ($LASTEXITCODE -ne 0) { throw 'Release asset download failed.' }
+          ./scripts/verify-release-assets.ps1 -Version $env:RELEASE_VERSION -Directory dist
+          . ./scripts/release-common.ps1
+          foreach ($name in @(Get-ReleaseAssetNames $env:RELEASE_VERSION)) {
+              gh release verify-asset $env:RELEASE_VERSION (Join-Path dist $name) --repo $env:GITHUB_REPOSITORY
+              if ($LASTEXITCODE -ne 0) { throw "Asset attestation verification failed: $name" }
+          }
+          ./scripts/check-nuget-version.ps1 -Version $env:RELEASE_VERSION
+      - name: Verify publisher configuration
+        env:
+          NUGET_USERNAME: ${{ vars.NUGET_USERNAME }}
+        shell: bash
+        run: test -n "$NUGET_USERNAME" || { echo 'Set repository variable NUGET_USERNAME (profile username, not email).'; exit 1; }
+      - name: NuGet.org Trusted Publishing (OIDC)
+        id: nuget_login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USERNAME }}
+      - name: Upload exactly the immutable release package (no rebuild)
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          NUGET_API_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet nuget push "dist/KeePassXC.Kdbx.${RELEASE_VERSION}.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+          echo 'NuGet.org accepted the package. Search indexing can take additional time.'

@@ -1,0 +1,125 @@
+name: Release / attach verified assets
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Existing Git tag and Draft Release (e.g. 0.4.0, no v prefix)'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: release-assets-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag_commit: ${{ steps.validate.outputs.tag_commit }}
+      release_id: ${{ steps.validate.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          persist-credentials: false
+      - id: validate
+        name: Validate existing tag, version and empty Draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        shell: pwsh
+        run: ./.release-tools/scripts/release-check.ps1 -Version $env:RELEASE_VERSION -Phase Draft -SourceRoot $env:GITHUB_WORKSPACE
+  build:
+    needs: preflight
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag_commit }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Complete mandatory build and tests
+        shell: cmd
+        run: build.bat -NoPause
+      - name: Require committed locks and verify assets
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $changes = git status --porcelain --untracked-files=all -- '*packages*.lock.json'
+          if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Dependency locks must be reviewed and committed.' }
+          ./scripts/verify-release-assets.ps1 -Version $env:RELEASE_VERSION -Directory dist -BuildOutput
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ inputs.version }}-${{ github.run_id }}
+          path: |
+            dist/KeePassXC.Kdbx.${{ inputs.version }}.nupkg
+            dist/KeePassXC.Kdbx.${{ inputs.version }}.nupkg.sha256
+            dist/KeePassXC-Kdbx-${{ inputs.version }}.zip
+            dist/KeePassXC-Kdbx-${{ inputs.version }}.zip.sha256
+            dist/KeePassXC-Kdbx-CompatibilityTester-${{ inputs.version }}-win-x64.zip
+            dist/KeePassXC-Kdbx-CompatibilityTester-${{ inputs.version }}-win-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-test-results-${{ github.run_id }}
+          path: artifacts/test-results/
+          if-no-files-found: warn
+  attach:
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets-${{ inputs.version }}-${{ github.run_id }}
+          path: dist
+      - name: Recheck tag, draft and artifact before attachment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          EXPECTED_ID: ${{ needs.preflight.outputs.release_id }}
+          EXPECTED_COMMIT: ${{ needs.preflight.outputs.tag_commit }}
+        shell: pwsh
+        run: |
+          ./.release-tools/scripts/release-check.ps1 -Version $env:RELEASE_VERSION -Phase Draft -ExpectedReleaseId $env:EXPECTED_ID -ExpectedTagCommit $env:EXPECTED_COMMIT -SourceRoot $env:GITHUB_WORKSPACE
+          ./scripts/verify-release-assets.ps1 -Version $env:RELEASE_VERSION -Directory dist
+      - name: Attach assets without overwrite and download back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        shell: pwsh
+        run: |
+          . ./scripts/release-common.ps1
+          $paths = @(Get-ReleaseAssetNames $env:RELEASE_VERSION | ForEach-Object { Join-Path dist $_ })
+          gh release upload $env:RELEASE_VERSION @paths --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'Release upload failed; inspect draft before retry.' }
+          New-Item -ItemType Directory -Path verified | Out-Null
+          gh release download $env:RELEASE_VERSION --repo $env:GITHUB_REPOSITORY --dir verified
+          if ($LASTEXITCODE -ne 0) { throw 'Draft asset download failed.' }
+          ./scripts/verify-release-assets.ps1 -Version $env:RELEASE_VERSION -Directory verified
+          Write-Host '[PASS] Draft assets attached and checked. Publish manually with immutability enabled.'
