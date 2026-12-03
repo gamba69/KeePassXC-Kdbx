@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.3] - 2026-12-03
+
+- Move all release, CI and Pages actions to verified Node.js 24-compatible versions.
+- Add daily locked dependency and SDK/Python security audits, Dependabot monitoring, and a weekly or manually triggered full-validation dependency patch candidate; no automatic merge or publication.
+- Keep SDK and active dependency locks pinned; move the website dependency to a tracked requirements file.
+
 ## [0.4.2] - 2026-12-03
 
 - Pin the .NET SDK to 10.0.403 in global.json, disabling roll-forward, to match the committed 10.0.14 ILLink and Native AOT dependency graphs. CI and both release workflows install the SDK selected by the checked-out source's global.json. Keep locked restores and dependency auditing enabled.

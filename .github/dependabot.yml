@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Coordinated SDK/NuGet version upgrades are prepared by dependency-candidate.yml.
+  # Keep security PRs available without generating conflicting ordinary NuGet PRs.
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: pip
+    directory: /docs/site
+    schedule:
+      interval: weekly

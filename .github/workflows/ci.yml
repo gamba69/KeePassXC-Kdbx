@@ -7,13 +7,26 @@ on:
 permissions:
   contents: read
 jobs:
+  documentation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - run: |
+          python -B scripts/test-dependency-plan.py
+          python -m pip install --disable-pip-version-check -r docs/site/requirements.txt
+          python scripts/build-pages.py --output _site
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
       - name: Build, test, AOT, pack
@@ -24,7 +37,7 @@ jobs:
         run: |
           $changes = git status --porcelain --untracked-files=all -- '*packages*.lock.json'
           if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Dependency locks must be reviewed and committed.' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: keepassxc-kdbx-unpublished
           path: |
@@ -33,7 +46,7 @@ jobs:
             dist/*.zip
             dist/*.sha256
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: test-results

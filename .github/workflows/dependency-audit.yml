@@ -1,0 +1,42 @@
+name: Dependency & Security Audit
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Fresh NuGet advisory audit of all active locked graphs
+        shell: powershell
+        run: ./scripts/audit-dependencies.ps1
+      - name: Official SDK security releases, direct NuGet and Python advisories
+        if: always()
+        shell: pwsh
+        run: |
+          python scripts/dependency-plan.py --check-security | Tee-Object -FilePath dependency-audit.txt
+          $status = $LASTEXITCODE
+          Get-Content dependency-audit.txt | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          if ($status -ne 0) { throw 'Dependency metadata or security check failed.' }
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: dependency-audit-${{ github.run_id }}
+          path: dependency-audit.txt
+          if-no-files-found: warn

@@ -1,0 +1,89 @@
+name: Dependencies / prepare tested patch
+on:
+  schedule:
+    - cron: '43 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dependency-candidate-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Prepare stable .NET 10 and same-major NuGet upgrades
+        shell: pwsh
+        run: |
+          python -B scripts/test-dependency-plan.py
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency planner regression failed.' }
+          python scripts/dependency-plan.py --prepare
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Refresh all active dependency locks and run full validation
+        shell: powershell
+        run: ./scripts/update-dependencies.ps1 -RefreshOnly
+      - name: Validate documentation generation
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -r docs/site/requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Documentation dependency installation failed.' }
+          python scripts/build-pages.py --output artifacts/dependency-site
+          if ($LASTEXITCODE -ne 0) { throw 'Documentation build failed.' }
+      - name: Export only a successfully tested dependency patch
+        id: patch
+        shell: pwsh
+        run: |
+          $locks = @(
+            'src/KeePassXC.Kdbx/packages.lock.json',
+            'tests/KeePassXC.Kdbx.Tests/packages.lock.json',
+            'tests/KeePassXC.Kdbx.IntegrationTests/packages.lock.json',
+            'examples/KeePassXC.Kdbx.Example/packages.lock.json',
+            'src/KeePassXC.Kdbx/packages.aot.lock.json',
+            'examples/KeePassXC.Kdbx.Example/packages.aot.lock.json',
+            'src/KeePassXC.Kdbx/packages.tester.win32.aot.lock.json',
+            'tools/KeePassXC.Kdbx.CompatibilityTester/packages.tester.win32.aot.lock.json'
+          )
+          $dependencies = @('global.json','Directory.Packages.props') + $locks
+          $allowed = $dependencies + @('Directory.Build.props','CHANGELOG.md','README.md')
+          $changed = @(git diff --name-only HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect source changes.' }
+          $untracked = @(git ls-files --others --exclude-standard)
+          if ($LASTEXITCODE -ne 0 -or $untracked.Count -ne 0) { throw 'Unexpected untracked files; review generated output.' }
+          foreach ($path in $changed) { if ($path -cnotin $allowed) { throw "Unexpected source change: $path" } }
+          if (@($changed | Where-Object { $_ -cin $dependencies }).Count -eq 0) {
+              'No dependency changes; full control build passed.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+              exit 0
+          }
+          git diff --check HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid patch whitespace.' }
+          [xml]$props = Get-Content Directory.Build.props -Raw
+          $version = [string]$props.Project.PropertyGroup.Version
+          $path = "artifacts/KeePassXC-Kdbx-$version-Dependencies.patch"
+          git diff --binary --output=$path HEAD -- @allowed
+          if ($LASTEXITCODE -ne 0) { throw 'Patch generation failed.' }
+          git apply --reverse --check $path
+          if ($LASTEXITCODE -ne 0) { throw 'Generated patch cannot be reversed.' }
+          "path=$path" | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+          "Tested candidate $version; base $env:GITHUB_SHA. Review the patch and apply it only to that base. Nothing was published." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7.0.2
+        if: steps.patch.outputs.path != ''
+        with:
+          name: tested-dependency-patch-${{ github.run_id }}
+          path: ${{ steps.patch.outputs.path }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: dependency-test-results-${{ github.run_id }}
+          path: artifacts/test-results/
+          if-no-files-found: warn
