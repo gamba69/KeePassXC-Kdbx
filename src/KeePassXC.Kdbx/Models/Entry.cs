@@ -50,7 +50,18 @@ public class Entry
     /// <summary>
     /// Gets or sets the entry identifier.
     /// </summary>
-    public Guid Uuid { get; set; } = Guid.NewGuid();
+    public Guid Uuid
+    {
+        get => _uuid;
+        set
+        {
+            if (_uuid == value) return;
+            var previous = _uuid;
+            _uuid = value;
+            _db?.ReindexEntry(this, previous);
+        }
+    }
+    private Guid _uuid = Guid.NewGuid();
 
     /// <summary>
     /// Gets or sets the standard KeePass icon identifier.

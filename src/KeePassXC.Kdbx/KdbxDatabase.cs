@@ -212,8 +212,12 @@ public sealed class KdbxDatabase : IDisposable
 
     internal CompositeKey Key => _key;
 
-    // UUIDs are publicly mutable. Track attached object identity, not a stale UUID key.
+    // Identity remains authoritative for membership and non-UUID searches. UUID
+    // buckets are maintained by Entry.Uuid and attach/detach operations.
     private readonly HashSet<Entry> _entryIndex = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Guid, Entry> _uniqueEntriesByUuid = new();
+    // Allocate collision buckets only for identifiers that are actually ambiguous.
+    private readonly Dictionary<Guid, HashSet<Entry>> _duplicateEntriesByUuid = new();
 
     // ── Constructors ──────────────────────────────────────────────────────────
 
@@ -445,7 +449,7 @@ public sealed class KdbxDatabase : IDisposable
             HasUnsupportedContent = previousUnsupported;
             _fileFingerprint = previousFingerprint;
             _fingerprintPath = previousFingerprintPath;
-            _entryIndex.Clear();
+            ClearEntryIndex();
             if (previousData is not null) WireDatabase(previousData.RootGroup);
             throw;
         }
@@ -671,7 +675,7 @@ public sealed class KdbxDatabase : IDisposable
             _key.Dispose();
             if (_data is not null) Detach(_data);
             _data = null;
-            _entryIndex.Clear();
+            ClearEntryIndex();
         }
     }
 
@@ -727,19 +731,63 @@ public sealed class KdbxDatabase : IDisposable
 
     internal void IndexEntry(Entry entry)
     {
-        _entryIndex.Add(entry);
+        if (_entryIndex.Add(entry)) AddEntryUuid(entry);
     }
 
     internal void UnindexEntry(Entry entry)
     {
-        _entryIndex.Remove(entry);
+        if (_entryIndex.Remove(entry)) RemoveEntryUuid(entry, entry.Uuid);
+    }
+
+    internal void ReindexEntry(Entry entry, Guid previousUuid)
+    {
+        // Detached objects (including history snapshots) are not searchable.
+        if (!_entryIndex.Contains(entry)) return;
+        RemoveEntryUuid(entry, previousUuid);
+        AddEntryUuid(entry);
+        SetChanged();
+    }
+
+    private void AddEntryUuid(Entry entry)
+    {
+        Guid uuid = entry.Uuid;
+        if (_duplicateEntriesByUuid.TryGetValue(uuid, out var duplicates))
+        {
+            duplicates.Add(entry);
+            return;
+        }
+        if (_uniqueEntriesByUuid.TryAdd(uuid, entry)) return;
+        var first = _uniqueEntriesByUuid[uuid];
+        _uniqueEntriesByUuid.Remove(uuid);
+        _duplicateEntriesByUuid.Add(uuid, new HashSet<Entry>(ReferenceEqualityComparer.Instance) { first, entry });
+    }
+
+    private void RemoveEntryUuid(Entry entry, Guid uuid)
+    {
+        if (_duplicateEntriesByUuid.TryGetValue(uuid, out var duplicates))
+        {
+            duplicates.Remove(entry);
+            if (duplicates.Count == 1)
+            {
+                _duplicateEntriesByUuid.Remove(uuid);
+                _uniqueEntriesByUuid.Add(uuid, duplicates.First());
+            }
+        }
+        else _uniqueEntriesByUuid.Remove(uuid);
+    }
+
+    private void ClearEntryIndex()
+    {
+        _entryIndex.Clear();
+        _uniqueEntriesByUuid.Clear();
+        _duplicateEntriesByUuid.Clear();
     }
 
     // Indexes entries inside a group (db/pg references already set by AddGroup).
     internal void IndexGroup(Group group)
     {
         foreach (var entry in group.Entries)
-            _entryIndex.Add(entry);
+            IndexEntry(entry);
         foreach (var sub in group.Groups)
             IndexGroup(sub);
     }
@@ -747,7 +795,7 @@ public sealed class KdbxDatabase : IDisposable
     internal void UnindexGroup(Group group)
     {
         foreach (var entry in group.Entries)
-            _entryIndex.Remove(entry);
+            UnindexEntry(entry);
         foreach (var sub in group.Groups)
             UnindexGroup(sub);
     }
@@ -902,7 +950,7 @@ public sealed class KdbxDatabase : IDisposable
     internal void SetupLoadedData(DatabaseData data)
     {
         _data = data;
-        _entryIndex.Clear();
+        ClearEntryIndex();
         WireDatabase(data.RootGroup);
     }
 
@@ -913,7 +961,7 @@ public sealed class KdbxDatabase : IDisposable
         foreach (var entry in group.Entries)
         {
             entry.SetDatabase(this);
-            _entryIndex.Add(entry);
+            IndexEntry(entry);
         }
         foreach (var sub in group.Groups)
             WireDatabase(sub);
@@ -952,15 +1000,8 @@ public sealed class KdbxDatabase : IDisposable
         if (refInfo.SearchIn == 'I')
         {
             if (!TryParseHexGuid(refInfo.SearchValue, out var uuid) || uuid == Guid.Empty) return null;
-            Entry? match = null;
-            foreach (var entry in _entryIndex)
-            {
-                if (entry.Uuid != uuid) continue;
-                // Never resolve a credential against an ambiguous live identifier.
-                if (match is not null) return null;
-                match = entry;
-            }
-            return match;
+            // Ambiguous identifiers live exclusively in the collision buckets.
+            return _uniqueEntriesByUuid.GetValueOrDefault(uuid);
         }
 
         var fieldKey = FieldReference.FieldCodeToKey(refInfo.SearchIn);

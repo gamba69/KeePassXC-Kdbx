@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.6.10] - 2026-12-03
+
+- Add 44 focused regression scenarios for malformed or unsupported KDF parameters, cancellation and derived-key ownership, malformed key files, model complexity, opaque owner diagnostics, references, auto-type cloning and wire primitives.
+- Record the measured 0.3.6.9 coverage and scaling baseline from the successful full build. No production algorithms, API signatures, dependencies, cryptographic work factors or coverage thresholds are changed.
+
+## [0.3.6.9] - 2026-12-03
+
+- Index binary pool candidates by SHA-256, length and protection flag, with exact byte comparison and stable first-match ordering; preserve pinned holes and orphan multiplicity.
+- Maintain a live UUID lookup alongside object identity, handling UUID edits, duplicate identifiers, subtree changes and database reloads without stale or ambiguous resolution.
+- Add deterministic regression and scaling probes with synthetic data, reporting timings and allocation deltas without machine-dependent pass thresholds. Existing coverage targets and cryptographic work factors remain unchanged.
+
 ## [0.3.6.8] - 2026-12-03
 
 - Bound legacy compressed attachment input by the payload limit independently of the expanded binary budget, so valid small GZip members can round-trip at the exact decoded-size limit.

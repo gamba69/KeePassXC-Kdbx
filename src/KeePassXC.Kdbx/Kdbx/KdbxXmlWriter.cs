@@ -439,51 +439,89 @@ internal class KdbxXmlWriter
     private List<(bool IsProtected, byte[] Data)> BuildBinaryPool()
     {
         var pool = new List<(bool IsProtected, byte[] Data)>(_preserved.PinnedBinaries);
+        // This index is operation-local and discarded once the pool is built.
+        var candidates = new Dictionary<BinaryFingerprint, List<int>>();
+        for (int i = 0; i < pool.Count; i++)
+        {
+            _ct.ThrowIfCancellationRequested();
+            if (_preserved.IsBinaryHole(i)) continue;
+            var key = Fingerprint(pool[i].Data, pool[i].IsProtected);
+            if (!candidates.TryGetValue(key, out var bucket)) candidates.Add(key, bucket = []);
+            bucket.Add(i);
+        }
         if (_db.RootGroup != null)
-            CollectGroupBinaries(_db.RootGroup, pool);
+            CollectGroupBinaries(_db.RootGroup, pool, candidates);
         // Keep orphan objects distinct even when byte-identical to referenced data.
         pool.AddRange(_preserved.OrphanBinaries);
         return pool;
     }
 
-    private void CollectGroupBinaries(Group group, List<(bool IsProtected, byte[] Data)> pool)
+    private void CollectGroupBinaries(Group group, List<(bool IsProtected, byte[] Data)> pool,
+        Dictionary<BinaryFingerprint, List<int>> candidates)
     {
         _ct.ThrowIfCancellationRequested();
         foreach (var entry in group.Entries)
         {
-            CollectEntryBinaries(entry, pool);
+            CollectEntryBinaries(entry, pool, candidates);
         }
         foreach (var sub in group.Groups)
-            CollectGroupBinaries(sub, pool);
+            CollectGroupBinaries(sub, pool, candidates);
     }
 
-    private void CollectEntryBinaries(Entry entry, List<(bool IsProtected, byte[] Data)> pool)
+    private void CollectEntryBinaries(Entry entry, List<(bool IsProtected, byte[] Data)> pool,
+        Dictionary<BinaryFingerprint, List<int>> candidates)
     {
         _ct.ThrowIfCancellationRequested();
         foreach (var bin in entry.Binaries)
         {
             _ct.ThrowIfCancellationRequested();
             var key = (bin.IsProtected, bin.Data);
+            // The reference-identity cache avoids rehashing the very same array.
             if (_binaryIndices.ContainsKey(key)) continue;
-            int index = FindBinaryIndex(pool, bin.Data, bin.IsProtected);
-            if (index < 0) { index = pool.Count; pool.Add(key); }
+            var fingerprint = Fingerprint(bin.Data, bin.IsProtected);
+            if (!candidates.TryGetValue(fingerprint, out var bucket)) candidates.Add(fingerprint, bucket = []);
+            int index = FindBinaryIndex(pool, bucket, bin.Data);
+            if (index < 0)
+            {
+                index = pool.Count;
+                pool.Add(key);
+                bucket.Add(index);
+            }
             _binaryIndices.Add(key, index);
         }
-        foreach (var hist in entry.History) CollectEntryBinaries(hist, pool);
+        foreach (var hist in entry.History) CollectEntryBinaries(hist, pool, candidates);
     }
 
     private int GetBinaryIndex(byte[] data, bool isProtected) =>
         _binaryIndices.GetValueOrDefault((isProtected, data), -1);
 
-    private int FindBinaryIndex(List<(bool IsProtected, byte[] Data)> pool, byte[] data, bool isProtected)
+    private int FindBinaryIndex(List<(bool IsProtected, byte[] Data)> pool, List<int> bucket, byte[] data)
     {
-        for (int i = 0; i < pool.Count; i++)
+        // Never rely on hash equality alone. Buckets preserve the original pool
+        // order, so pinned IDs and the first identical object retain precedence.
+        foreach (int index in bucket)
         {
             _ct.ThrowIfCancellationRequested();
-            if (!_preserved.IsBinaryHole(i) && pool[i].IsProtected == isProtected &&
-                pool[i].Data.AsSpan().SequenceEqual(data)) return i;
+            if (pool[index].Data.AsSpan().SequenceEqual(data)) return index;
         }
         return -1;
+    }
+
+    private readonly record struct BinaryFingerprint(bool IsProtected, int Length, ulong A, ulong B, ulong C, ulong D);
+
+    private BinaryFingerprint Fingerprint(byte[] data, bool isProtected)
+    {
+        _ct.ThrowIfCancellationRequested();
+        Span<byte> digest = stackalloc byte[32];
+        try
+        {
+            SHA256.HashData(data, digest);
+            _ct.ThrowIfCancellationRequested();
+            return new BinaryFingerprint(isProtected, data.Length,
+                BinaryPrimitives.ReadUInt64LittleEndian(digest), BinaryPrimitives.ReadUInt64LittleEndian(digest[8..]),
+                BinaryPrimitives.ReadUInt64LittleEndian(digest[16..]), BinaryPrimitives.ReadUInt64LittleEndian(digest[24..]));
+        }
+        finally { CryptographicOperations.ZeroMemory(digest); }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
