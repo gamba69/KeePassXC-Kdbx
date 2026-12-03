@@ -96,21 +96,30 @@ public sealed class CoverageReserveTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
-    [Fact]
-    public void BinaryBudgetIncludesIconsAndDistinctProtectionFlags()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BinaryBudgetIncludesIconsAndEveryAttachmentOccurrence(bool distinctProtection)
     {
         using var db = Create();
         byte[] shared = [1, 2, 3];
         db.Metadata.CustomIcons.Add(new CustomIcon { Data = [4, 5] });
         var entry = new Entry();
         entry.Binaries.Add(new EntryBinary { Name = "a", Data = shared });
-        entry.Binaries.Add(new EntryBinary { Name = "b", Data = shared });
+        entry.Binaries.Add(new EntryBinary { Name = "b", Data = shared, IsProtected = distinctProtection });
         db.RootGroup.AddEntry(entry);
-        var limits = new KdbxResourceLimits { MaxBinaries = 2, MaxBinaryBytes = 5 };
+        // Both occurrences materialize independently after reopening, regardless
+        // of on-disk deduplication or the caller's shared array.
+        var limits = new KdbxResourceLimits { MaxBinaries = 3, MaxBinaryBytes = 8 };
         WriteModelValidation.Validate(db, limits, default);
-        entry.Binaries[1].IsProtected = true;
+        limits.MaxBinaryBytes = 7;
         var error = Assert.Throws<InvalidDataException>(() => WriteModelValidation.Validate(db, limits, default));
         Assert.True(KdbxFailure.TryClassify(error, out var code));
+        Assert.Equal(KdbxErrorCode.ResourceLimit, code);
+        limits.MaxBinaryBytes = 8;
+        limits.MaxBinaries = 2;
+        error = Assert.Throws<InvalidDataException>(() => WriteModelValidation.Validate(db, limits, default));
+        Assert.True(KdbxFailure.TryClassify(error, out code));
         Assert.Equal(KdbxErrorCode.ResourceLimit, code);
     }
 

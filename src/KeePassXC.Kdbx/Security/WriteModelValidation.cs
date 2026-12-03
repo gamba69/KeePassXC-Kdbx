@@ -12,7 +12,6 @@ internal static class WriteModelValidation
         long binaryBytes = 0;
         long binaryCount = 0;
         long textCharacters = 0;
-        var uniqueBinaries = new HashSet<(byte[] Data, bool Protected)>();
         pending.Push((db.RootGroup, 2, false));
         if (db.Metadata.HistoryMaxItems < -1 || db.Metadata.HistoryMaxSize < -1 ||
             db.Metadata.MasterKeyChangeRec is < -1 || db.Metadata.MasterKeyChangeForce is < -1)
@@ -83,7 +82,9 @@ internal static class WriteModelValidation
                     ChargeText(binary.Name);
                     if ((target?.Major == 3 || (target is null && db.Settings.Format == KdbxFormat.Kdbx3)) && binary.IsProtected)
                         throw KdbxFailure.Mark(KdbxErrorCode.DataLossRisk, "KDBX 3 cannot preserve binary protection flags.");
-                    if (uniqueBinaries.Add((binary.Data, binary.IsProtected))) Charge(binary.Data);
+                    // Reopening materializes independent arrays per occurrence even when
+                    // the encrypted pool deduplicates by value or the host aliases arrays.
+                    Charge(binary.Data);
                 }
                 foreach (var history in entry.History) pending.Push((history, item.Depth + 2, true));
             }

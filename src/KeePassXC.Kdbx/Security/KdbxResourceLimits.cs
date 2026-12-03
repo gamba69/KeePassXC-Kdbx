@@ -30,9 +30,9 @@ public sealed class KdbxResourceLimits
     public int MaxXmlCharacters { get; set; } = 64 * 1024 * 1024;
     /// <summary>Maximum XML reader nodes.</summary>
     public int MaxXmlNodes { get; set; } = 2_000_000;
-    /// <summary>Maximum number of stored binary objects.</summary>
+    /// <summary>Maximum number of decoded binary objects, including independent attachment occurrences and retained pool snapshots.</summary>
     public int MaxBinaries { get; set; } = 10000;
-    /// <summary>Maximum aggregate bytes of decoded binary objects, including custom icons.</summary>
+    /// <summary>Maximum aggregate bytes of decoded binary objects, including custom icons, attachment copies and retained pool snapshots.</summary>
     public int MaxBinaryBytes { get; set; } = 128 * 1024 * 1024;
 
     internal KdbxResourceLimits Snapshot()

@@ -1,5 +1,21 @@
 # Public API contracts
 
+## Format and data integrity finalization (0.3.6.7)
+
+Each attachment decoded from a shared binary-pool address owns an independent mutable array (empty arrays need no storage). Editing its bytes does not modify another entry, a historical snapshot, or pinned opaque binary data. Disk deduplication remains by value and protection flag. Decoded binary limits charge additional copies and pinned snapshots; write admission conservatively charges each attachment occurrence, including history, plus retained pools and icons. Highly deduplicated files can exceed this expanded-model budget even when their encrypted size is small. Increase limits only for trusted data. Caller-assigned arrays and lists remain mutable and can be deliberately aliased; the library does not promise isolation of arbitrary host-constructed graphs. `Entry.Update`, `Clone` and `RestoreHistory` already copy typed attachment buffers. Detached clones are typed-only: opaque extensions stay with the original owner, and ordinary saves refuse to discard detached opaque owners. No automatic rewrite of unknown plugin references is attempted.
+
+Legacy XML date parsing uses invariant culture; no new public API or format is introduced.
+
+For compressed KDBX 3.1 attachment data, the Base64-decoded GZip input is bounded by `MaxPayloadBytes`, while decompressed attachment bytes and independent copies remain subject to `MaxBinaryBytes` and `MaxBinaries`. The enclosing payload and XML limits also remain in force. GZip framing overhead does not consume the decoded attachment budget.
+
+## Format and data integrity (0.3.6.6)
+
+All KDBX 4.0/4.1 output requires whole-second timestamps. `Time.PrecisionRequiresV3` is reported whenever a represented timestamp has a fractional second and the selected target is KDBX 4, regardless of source version. The library does not silently round or change the selected version; the caller must explicitly normalize the timestamp or choose KDBX 3.1 when otherwise compatible. KDBX 3.1 retains fractional timestamps.
+
+Attachments are keyed by case-sensitive names in each entry or history snapshot. `Binary.DuplicateName` blocks writing ambiguous duplicate names; a decoded model retains both values so the caller may explicitly repair it. The same name in different entries or snapshots is valid. Opaque-content loss guards still apply.
+
+Internal field-reference lookup uses the actual XML UUID bytes for `@I` and UUID output (`I`), not the mixed-endian .NET Guid display string. Changing a mutable UUID does not rewrite stored references; an old or ambiguous UUID reference remains unresolved. Detached entries and history snapshots are not lookup candidates. This is not a full KeePassXC placeholder engine or a new public API.
+
 ## File operation lifetime (0.3.6.2)
 
 Each instance accepts at most one file operation, including work reserved but not yet dispatched. Competing operations fail with `Conflict`; `Dispose` also fails with `Conflict` while an operation is active, rather than waiting for I/O. Cancel, await completion, then dispose. Disposal is idempotent after completion and releases registered progress callbacks. Callers must still serialize model reads, mutation, settings and resource-limit changes against all file operations; the exposed mutable model is not a thread-safe snapshot. Settings passed to creation are retained, not copied. Borrowed hardware providers are not disposed by the database.

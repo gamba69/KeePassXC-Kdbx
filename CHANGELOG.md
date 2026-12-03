@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.6.8] - 2026-12-03
+
+- Bound legacy compressed attachment input by the payload limit independently of the expanded binary budget, so valid small GZip members can round-trip at the exact decoded-size limit.
+- Update the binary-budget regression to count every attachment occurrence and custom icon, testing exact byte/count limits with equal and distinct protection flags. Add an independent compressed-input limit regression.
+
+## [0.3.6.7] - 2026-12-03
+
+- Isolate decoded attachment buffers across current entries, history and pinned opaque references; charge expanded copies before allocation and clear newly owned decoded bytes on failed reads.
+- Count each attachment occurrence in write-model admission so on-disk deduplication cannot bypass the decoded-model budget on reopening.
+- Interpret legacy timestamps with invariant culture and add integrity regressions for attachment isolation, history restoration, opaque owner moves and clones, and cross-version credential-carrier round trips.
+
+## [0.3.6.6] - 2026-12-03
+
+- Refuse fractional-second timestamp loss on every KDBX 4 save, not just legacy-to-modern conversion.
+- Correct UUID field reference byte order, support UUID output and track entries by object identity so renames, duplicate identifiers and removals cannot resolve stale UUID references.
+- Reject duplicate attachment names per entry or history snapshot during format preflight, without dropping either attachment on read.
+- Add format/data-integrity regressions across writable KDBX versions; retain the existing public API and dependencies.
+
 ## [0.3.6.5] - 2026-12-03
 
 - Specify the nullable exception result of the active-save disposal regression worker explicitly to satisfy nullable analysis without changing the disposal contract.

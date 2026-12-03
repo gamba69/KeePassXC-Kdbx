@@ -63,6 +63,7 @@ public static class KdbxFormatCapabilities
         bool xmlV41 = false;
         bool unsupportedCustomTime = false;
         bool subsecondTimestamp = false;
+        bool duplicateBinaryName = false;
         long nodes = 0;
         foreach (var date in new[] { db.Metadata.SettingsChanged, db.Metadata.NameChanged, db.Metadata.DescriptionChanged,
             db.Metadata.DefaultUserNameChanged, db.Metadata.MasterKeyChanged, db.Metadata.RecycleBinChanged, db.Metadata.EntryTemplatesGroupChanged })
@@ -104,10 +105,12 @@ public static class KdbxFormatCapabilities
                 xmlV4 |= entry.CustomData.Count != 0;
                 xmlV41 |= entry.PreviousParentGroup.HasValue || entry.QualityCheck.HasValue;
                 ScanCustom(entry.CustomData, false);
+                HashSet<string>? binaryNames = entry.Binaries.Count > 1 ? new(StringComparer.Ordinal) : null;
                 foreach (var binary in entry.Binaries)
                 {
                     ct.ThrowIfCancellationRequested();
                     if (++nodes > limits.MaxXmlNodes) throw KdbxFailure.Mark(KdbxErrorCode.ResourceLimit, "Model node limit exceeded.");
+                    if (binaryNames is not null && !binaryNames.Add(binary.Name)) duplicateBinaryName = true;
                     protectedBinary |= binary.IsProtected;
                 }
                 foreach (var history in entry.History) Push(history, item.Depth + 2);
@@ -139,8 +142,9 @@ public static class KdbxFormatCapabilities
         if (db.Settings.Kdf is not (AesKdf or Argon2Kdf)) issues.Add("Kdf.Unsupported");
         if (target.Major == 3 && db.Settings.Kdf is not AesKdf) issues.Add("Kdf.RequiresV4");
         if (!SupportsV4Features(target) && protectedBinary) issues.Add("Binary.ProtectionRequiresV4");
+        if (duplicateBinaryName) issues.Add("Binary.DuplicateName");
         if (!SupportsV4Features(target) && publicData) issues.Add("Header.PublicCustomDataRequiresV4");
-        if (db.Version.Major == 3 && target.Major == 4 && subsecondTimestamp) issues.Add("Time.PrecisionRequiresV3");
+        if (target.Major == 4 && subsecondTimestamp) issues.Add("Time.PrecisionRequiresV3");
         if (target.Major != 3 && db.Settings.HasLegacyHeaderComment) issues.Add("Header.CommentRequiresV3");
         if (!SupportsV4Features(target) && xmlV4) issues.Add("Xml.MetadataRequiresV4");
         if (!SupportsV41Features(target) && xmlV41) issues.Add("Xml.MetadataRequiresV41");

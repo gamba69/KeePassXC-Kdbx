@@ -83,6 +83,35 @@ public sealed class StreamingMemoryTests
     }
 
     [Fact]
+    public void LegacyGzipInputAndDecodedBinaryHaveIndependentLimits()
+    {
+        byte[] data = [1, 2, 3];
+        string encoded = Encode(data, true);
+        int compressedLength = Convert.FromBase64String(encoded).Length;
+        Assert.True(compressedLength > data.Length);
+        string binary = $"<Binary ID='7' Compressed='True'>{encoded}</Binary>";
+        using var db = Create();
+        var limits = new KdbxResourceLimits { MaxBinaryBytes = data.Length, MaxPayloadBytes = compressedLength };
+        // ReadLegacy calls the XML reader directly, isolating the member-level cap
+        // from the enclosing file's aggregate payload limit.
+        ReadLegacy(db, binary, limits);
+        Assert.Equal(data, Assert.Single(Assert.Single(db.RootGroup.Entries).Binaries).Data);
+        using var rejected = Create();
+        var original = rejected.RootGroup;
+        limits.MaxPayloadBytes = compressedLength - 1;
+        var error = Assert.Throws<InvalidDataException>(() => ReadLegacy(rejected, binary, limits));
+        Assert.True(KdbxFailure.TryClassify(error, out var code));
+        Assert.Equal(KdbxErrorCode.ResourceLimit, code);
+        Assert.Same(original, rejected.RootGroup);
+        limits.MaxPayloadBytes = compressedLength;
+        limits.MaxBinaryBytes = data.Length - 1;
+        error = Assert.Throws<InvalidDataException>(() => ReadLegacy(rejected, binary, limits));
+        Assert.True(KdbxFailure.TryClassify(error, out code));
+        Assert.Equal(KdbxErrorCode.ResourceLimit, code);
+        Assert.Same(original, rejected.RootGroup);
+    }
+
+    [Fact]
     public void BinaryAttributesRemainWriteBarriers()
     {
         using var db = Create();

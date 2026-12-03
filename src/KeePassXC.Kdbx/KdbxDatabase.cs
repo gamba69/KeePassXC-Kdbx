@@ -212,7 +212,8 @@ public sealed class KdbxDatabase : IDisposable
 
     internal CompositeKey Key => _key;
 
-    private readonly Dictionary<Guid, Entry> _entryIndex = new();
+    // UUIDs are publicly mutable. Track attached object identity, not a stale UUID key.
+    private readonly HashSet<Entry> _entryIndex = new(ReferenceEqualityComparer.Instance);
 
     // ── Constructors ──────────────────────────────────────────────────────────
 
@@ -726,19 +727,19 @@ public sealed class KdbxDatabase : IDisposable
 
     internal void IndexEntry(Entry entry)
     {
-        _entryIndex[entry.Uuid] = entry;
+        _entryIndex.Add(entry);
     }
 
     internal void UnindexEntry(Entry entry)
     {
-        _entryIndex.Remove(entry.Uuid);
+        _entryIndex.Remove(entry);
     }
 
     // Indexes entries inside a group (db/pg references already set by AddGroup).
     internal void IndexGroup(Group group)
     {
         foreach (var entry in group.Entries)
-            _entryIndex[entry.Uuid] = entry;
+            _entryIndex.Add(entry);
         foreach (var sub in group.Groups)
             IndexGroup(sub);
     }
@@ -746,7 +747,7 @@ public sealed class KdbxDatabase : IDisposable
     internal void UnindexGroup(Group group)
     {
         foreach (var entry in group.Entries)
-            _entryIndex.Remove(entry.Uuid);
+            _entryIndex.Remove(entry);
         foreach (var sub in group.Groups)
             UnindexGroup(sub);
     }
@@ -912,7 +913,7 @@ public sealed class KdbxDatabase : IDisposable
         foreach (var entry in group.Entries)
         {
             entry.SetDatabase(this);
-            _entryIndex[entry.Uuid] = entry;
+            _entryIndex.Add(entry);
         }
         foreach (var sub in group.Groups)
             WireDatabase(sub);
@@ -937,6 +938,7 @@ public sealed class KdbxDatabase : IDisposable
 
         var target = FindReferencedEntry(refInfo);
         if (target == null) return value;
+        if (refInfo.WantedField == 'I') return Convert.ToHexString(target.Uuid.ToByteArray());
 
         var fieldKey = FieldReference.FieldCodeToKey(refInfo.WantedField);
         if (fieldKey == null) return value;
@@ -949,24 +951,31 @@ public sealed class KdbxDatabase : IDisposable
     {
         if (refInfo.SearchIn == 'I')
         {
-            if (TryParseHexGuid(refInfo.SearchValue, out var uuid))
-                return _entryIndex.GetValueOrDefault(uuid);
-            return null;
+            if (!TryParseHexGuid(refInfo.SearchValue, out var uuid) || uuid == Guid.Empty) return null;
+            Entry? match = null;
+            foreach (var entry in _entryIndex)
+            {
+                if (entry.Uuid != uuid) continue;
+                // Never resolve a credential against an ambiguous live identifier.
+                if (match is not null) return null;
+                match = entry;
+            }
+            return match;
         }
 
         var fieldKey = FieldReference.FieldCodeToKey(refInfo.SearchIn);
         if (fieldKey == null) return null;
 
-        return _entryIndex.Values.FirstOrDefault(e =>
+        return _entryIndex.FirstOrDefault(e =>
             e.Strings.GetValueOrDefault(fieldKey)?.Value == refInfo.SearchValue);
     }
 
-    // KeePass reference UUIDs are 32 uppercase hex chars (no dashes, no braces).
+    // REF UUIDs are the hex encoding of the XML UUID bytes, not Guid.ToString("N").
     private static bool TryParseHexGuid(string hex, out Guid result)
     {
         result = Guid.Empty;
         if (hex.Length != 32) return false;
-        var formatted = $"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-{hex[16..20]}-{hex[20..]}";
-        return Guid.TryParse(formatted, out result);
+        try { result = new Guid(Convert.FromHexString(hex)); return true; }
+        catch (FormatException) { return false; }
     }
 }

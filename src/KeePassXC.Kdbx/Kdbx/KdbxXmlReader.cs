@@ -24,6 +24,8 @@ internal class KdbxXmlReader
     private int _binaryCount;
     private readonly HashSet<int> _presentIds = new();
     private readonly HashSet<int> _referencedIds = new();
+    // Additional decoded buffers owned by this read until the model is published.
+    private readonly List<byte[]> _ownedDecodedBinaries = [];
     private readonly PreservedContent _preserved = new();
     private readonly Queue<XElement> _protectedValues = new();
     private readonly IReadOnlyList<(bool IsProtected, byte[] Data)> _binaryPool; // V4: from inner header
@@ -52,9 +54,11 @@ internal class KdbxXmlReader
             // Failed reads never publish their model. The legacy pool is owned here;
             // the V4 caller also wipes its inner-header pool on failure.
             if (!_isV4) foreach (var binary in _pool) CryptographicOperations.ZeroMemory(binary.Data);
+            foreach (var bytes in _ownedDecodedBinaries) CryptographicOperations.ZeroMemory(bytes);
             _preserved.Dispose();
             throw;
         }
+        finally { _ownedDecodedBinaries.Clear(); }
     }
 
     private void ReadCore(Stream stream, Action? verifyEnd)
@@ -144,9 +148,10 @@ internal class KdbxXmlReader
                 {
                     _ct.ThrowIfCancellationRequested();
                     var binary = _pool[id];
-                    // Keep a private snapshot only when the mutable model also owns this array.
+                    // The original may be exposed by the first attachment. Charge the
+                    // private pinned snapshot before allocating it, just like repeated refs.
                     _preserved.PinnedBinaries.Add((binary.IsProtected,
-                        _referencedIds.Contains(id) ? binary.Data.ToArray() : binary.Data));
+                        _referencedIds.Contains(id) ? CopyDecodedBinary(binary.Data) : binary.Data));
                 }
                 _preserved.PinnedBinaryIds.UnionWith(_presentIds);
             }
@@ -417,7 +422,11 @@ internal class KdbxXmlReader
                 } while (reader.MoveToNextAttribute());
                 reader.MoveToElement();
             }
-            using var encoded = new XmlBinaryReadStream(reader, _limits.MaxBinaryBytes, _ct);
+            // A GZip member can be larger than its uncompressed attachment. Bound
+            // the encoded member independently by the payload policy; the remaining
+            // decoded binary budget still applies to the decompression output.
+            int encodedLimit = compressed ? _limits.MaxPayloadBytes : _limits.MaxBinaryBytes;
+            using var encoded = new XmlBinaryReadStream(reader, encodedLimit, _ct);
             byte[]? data = null;
             try
             {
@@ -427,7 +436,7 @@ internal class KdbxXmlReader
                     using (var gzip = new GZipStream(encoded, CompressionMode.Decompress, leaveOpen: true))
                         data = BoundedInput.ReadToEnd(gzip, remaining, _ct);
                     // Validate all base64, even if gzip stopped at its own end marker.
-                    BoundedInput.Copy(encoded, Stream.Null, _limits.MaxBinaryBytes, _ct);
+                    BoundedInput.Copy(encoded, Stream.Null, encodedLimit, _ct);
                 }
                 else data = BoundedInput.ReadToEnd(encoded, remaining, _ct);
                 ChargeBinary(data.Length);
@@ -600,8 +609,10 @@ internal class KdbxXmlReader
         }
         if (!int.TryParse(refAttr.Value, out int idx) || !_presentIds.Contains(idx))
             throw new InvalidDataException("Invalid KDBX binary reference.");
-        _referencedIds.Add(idx);
         var (isProtected, data) = _pool[idx];
+        // The first occurrence transfers the already charged pool array. Every other
+        // occurrence gets its own mutable storage, including references in history.
+        if (!_referencedIds.Add(idx)) data = CopyDecodedBinary(data);
         binaries.Add(new EntryBinary { Name = key, Data = data, IsProtected = isProtected });
     }
 
@@ -665,7 +676,7 @@ internal class KdbxXmlReader
             long seconds = BinaryPrimitives.ReadInt64LittleEndian(bytes);
             return KdbxV4Epoch.AddTicks(checked(seconds * TimeSpan.TicksPerSecond));
         }
-        return DateTime.Parse(value, null, DateTimeStyles.RoundtripKind);
+        return DateTime.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
     }
 
     private static Guid ParseUuid(string? value)
@@ -734,10 +745,23 @@ internal class KdbxXmlReader
         return Convert.FromBase64String(value);
     }
 
+    private byte[] CopyDecodedBinary(byte[] source)
+    {
+        ChargeBinary(source.Length);
+        byte[] copy = source.ToArray();
+        try { _ownedDecodedBinaries.Add(copy); return copy; }
+        catch { CryptographicOperations.ZeroMemory(copy); throw; }
+    }
+
     private byte[] DecodeBinary(string value)
     {
         byte[] data = DecodeBase64Bounded(value);
-        try { ChargeBinary(data.Length); return data; }
+        try
+        {
+            ChargeBinary(data.Length);
+            _ownedDecodedBinaries.Add(data);
+            return data;
+        }
         catch { CryptographicOperations.ZeroMemory(data); throw; }
     }
 
