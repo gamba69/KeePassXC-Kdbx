@@ -15,7 +15,7 @@ This is the independent 0.4 release line, not a 1.0 stability or security certif
 Install the published package in a .NET 10 project (after the release has been published to NuGet.org):
 
 ```sh
-dotnet add package KeePassXC.Kdbx --version 0.4.3
+dotnet add package KeePassXC.Kdbx --version 0.4.4
 ```
 
 ## Safe file operations

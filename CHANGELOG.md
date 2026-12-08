@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.4] - 2026-12-07
+
+- Refresh the active dependency lock graphs using the pinned SDK; retain locked restore and full validation.
+- .NET SDK: 10.0.403 -> 10.0.404.
+- BouncyCastle.Cryptography: 2.6.2 -> 2.7.0.
+- Microsoft.NET.Test.Sdk: 18.8.1 -> 18.12.0.
+
 ## [0.4.3] - 2026-12-03
 
 - Move all release, CI and Pages actions to verified Node.js 24-compatible versions.
