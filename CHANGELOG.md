@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.5] - 2026-12-09
+
+- .NET SDK: 10.0.404 -> 10.0.405 (December security servicing update).
+- Retain .NET 10 LTS, C# 14, strict SDK pinning and locked restore.
+
 ## [0.4.4] - 2026-12-07
 
 - Refresh the active dependency lock graphs using the pinned SDK; retain locked restore and full validation.
