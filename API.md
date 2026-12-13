@@ -1,5 +1,13 @@
 # Public API contracts
 
+## Verified metadata candidate preparation (0.5.0)
+
+`KdbxMetadataUpdate.Prepare(sourcePath, candidatePath, key, namespacePrefix, additions, ct)` reads a fresh source and appends immutable full keys to its encrypted `Meta/CustomData`. It never writes the original. The caller supplies a previously nonexistent sibling candidate path and an independently owned composite key. Existing equal values are idempotent; conflicting values and keys outside the namespace are rejected. KDBX 4.1 timestamps are not synthesized for older versions. The full namespace is bounded to 200,000 items, 1 MiB per value and 64 MiB of UTF-8 keys plus values; existing library XML/file limits may be stricter.
+
+The encrypted candidate is reopened with the same credential factors and checked against the expected supported XML projection, binary pool, metadata, wire version, cipher, compression, protected stream and KDF cost parameters. Random salts, IVs and master seeds may change. The comparison digest is transient and is not a public secret-verification token. This is a same-engine round-trip check, not independent proof of arbitrary original XML fidelity. Opaque or unsupported content is refused. The caller must not mutate the input dictionary or use the hardware provider concurrently.
+
+Publication uses a no-overwrite move to the new candidate path; no source replacement occurs. The return value is the encrypted original's SHA-256 fingerprint. It is an optimistic conflict indicator, not an atomic compare-and-swap or cross-process lock. Keep it transient. The caller must establish and independently qualify exclusive coordination before any later source replacement, verify the candidate and source under that coordination, retain an encrypted backup and verify the committed result. If coordination is unavailable, do not replace the source. In particular, a hash check followed by File.Replace does not itself prevent a concurrent external save. The ordinary Save/SaveAs contracts are unchanged. Use only trusted directories; no protection against a malicious process with write access to the directory is claimed.
+
 ## Integration checklist
 
 - Use a private synthetic or backed-up vault and `using` for both the database and caller-owned composite key. The instance owns a credential snapshot, not the caller's key or hardware provider.

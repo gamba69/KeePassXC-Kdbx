@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0] - 2026-12-13
+
+- Add an append-only metadata update preparation API for existing databases.
+- Reopen the encrypted candidate and compare supported XML projection, binary pool, metadata and protection settings before no-overwrite publication.
+- Reject incompatible or opaque source content, namespace conflicts, oversized metadata and existing destinations.
+- Keep the original file untouched; cross-process coordination and replacement remain a separate host responsibility.
+- Add regression fixtures for KDBX 3.1/4.0/4.1, composite credentials, history, attachments, conflicts and cancellation.
+
 ## [0.4.5] - 2026-12-09
 
 - .NET SDK: 10.0.404 -> 10.0.405 (December security servicing update).
