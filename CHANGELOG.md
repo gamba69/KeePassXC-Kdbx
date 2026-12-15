@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.3] - 2026-12-15
+
+- Refresh the active dependency lock graphs using the pinned SDK; retain locked restore and full validation.
+- Microsoft.NET.Test.Sdk: 18.12.0 -> 18.13.0.
+
 ## [0.5.2] - 2026-12-15
 
 - Decouple dependency candidate generation from the published-package installation example in the README.
