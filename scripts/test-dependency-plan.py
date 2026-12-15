@@ -39,7 +39,7 @@ class DependencyPlanTests(unittest.TestCase):
                 "global.json": '{"sdk": {"version": "10.0.403", "rollForward": "disable", "allowPrerelease": false}}\n',
                 "Directory.Build.props": "<Project><PropertyGroup><Version>0.4.3</Version></PropertyGroup></Project>\n",
                 "Directory.Packages.props": '<Project><ItemGroup><PackageVersion Include="Example" Version="2.6.2" /></ItemGroup></Project>\n',
-                "README.md": "dotnet add package KeePassXC.Kdbx --version 0.4.3\n",
+                "README.md": "dotnet add package KeePassXC.Kdbx --version 0.4.2\n",
                 "CHANGELOG.md": "# Changelog\n\n## [0.4.3]\n",
             }
             for path, text in sources.items():
@@ -50,9 +50,28 @@ class DependencyPlanTests(unittest.TestCase):
             self.assertEqual({"version": "10.0.404", "rollForward": "disable", "allowPrerelease": False}, sdk)
             self.assertIn("<Version>0.4.4</Version>", (root / "Directory.Build.props").read_text())
             self.assertIn('Version="2.6.3"', (root / "Directory.Packages.props").read_text())
-            self.assertIn("--version 0.4.4", (root / "README.md").read_text())
+            self.assertEqual(sources["README.md"], (root / "README.md").read_text())
             self.assertIn("## [0.4.4]", (root / "CHANGELOG.md").read_text())
             self.assertIn("## [0.4.3]", (root / "CHANGELOG.md").read_text())
+
+    def test_candidate_does_not_depend_on_installation_example(self):
+        for readme in (None, "dotnet add package KeePassXC.Kdbx\n"):
+            with self.subTest(readme=readme), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "Directory.Build.props").write_text(
+                    "<Project><PropertyGroup><Version>0.5.1</Version></PropertyGroup></Project>\n",
+                    encoding="utf-8")
+                (root / "CHANGELOG.md").write_text("# Changelog\n\n## [0.5.1]\n", encoding="utf-8")
+                if readme is not None:
+                    (root / "README.md").write_text(readme, encoding="utf-8")
+                with patch.object(plan, "ROOT", root):
+                    plan.prepare("10.0.405", "10.0.405", [])
+                self.assertIn("<Version>0.5.2</Version>", (root / "Directory.Build.props").read_text())
+                self.assertIn("## [0.5.2]", (root / "CHANGELOG.md").read_text())
+                if readme is None:
+                    self.assertFalse((root / "README.md").exists())
+                else:
+                    self.assertEqual(readme, (root / "README.md").read_text())
 
 
 if __name__ == "__main__":

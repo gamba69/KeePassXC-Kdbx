@@ -54,7 +54,7 @@ jobs:
             'tools/KeePassXC.Kdbx.CompatibilityTester/packages.tester.win32.aot.lock.json'
           )
           $dependencies = @('global.json','Directory.Packages.props') + $locks
-          $allowed = $dependencies + @('Directory.Build.props','CHANGELOG.md','README.md')
+          $allowed = $dependencies + @('Directory.Build.props','CHANGELOG.md')
           $changed = @(git diff --name-only HEAD)
           if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect source changes.' }
           $untracked = @(git ls-files --others --exclude-standard)

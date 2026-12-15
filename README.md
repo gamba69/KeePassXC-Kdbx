@@ -8,14 +8,14 @@ Independent .NET 10 library for reading, creating and writing KeePass KDBX datab
 
 ## Development status
 
-This is the independent 0.4 release line, not a 1.0 stability or security certification. The library derives from the MIT-licensed project documented in [UPSTREAM.md](UPSTREAM.md). The library and inherited functional tests are vendored; builds do not retrieve source from that project. Do not use this development version to modify the only copy of a real database. Independent CLI interoperability has been demonstrated for a selected matrix; see [COMPLIANCE.md](COMPLIANCE.md) for its scope and evidence. The full build of 0.3.6.10 passed 727 unit, 12 integration and 12 local NuGet-consumer test executions, with 98.56% union line coverage and a successful packaged Native AOT tester self-test. These are historical results, not validation of a subsequent package. See [TESTING.md](TESTING.md) for the validation evidence, [API.md](API.md) for ownership and cancellation contracts, [ARCHITECTURE.md](ARCHITECTURE.md) for the implementation, [SECURITY.md](SECURITY.md) for the threat model and [PERFORMANCE.md](PERFORMANCE.md) for measured workloads. Full external interoperability and an independent security review are not established.
+This is the independent 0.x release line, not a 1.0 stability or security certification. The library derives from the MIT-licensed project documented in [UPSTREAM.md](UPSTREAM.md). The library and inherited functional tests are vendored; builds do not retrieve source from that project. Do not use this development version to modify the only copy of a real database. Independent CLI interoperability has been demonstrated for a selected matrix; see [COMPLIANCE.md](COMPLIANCE.md) for its scope and evidence. The full build of 0.3.6.10 passed 727 unit, 12 integration and 12 local NuGet-consumer test executions, with 98.56% union line coverage and a successful packaged Native AOT tester self-test. These are historical results, not validation of a subsequent package. See [TESTING.md](TESTING.md) for the validation evidence, [API.md](API.md) for ownership and cancellation contracts, [ARCHITECTURE.md](ARCHITECTURE.md) for the implementation, [SECURITY.md](SECURITY.md) for the threat model and [PERFORMANCE.md](PERFORMANCE.md) for measured workloads. Full external interoperability and an independent security review are not established.
 
 **Documentation:** [GitHub Pages](https://gamba69.github.io/KeePassXC-Kdbx/) · [GitHub Releases](https://github.com/gamba69/KeePassXC-Kdbx/releases) · [NuGet.org](https://www.nuget.org/packages/KeePassXC.Kdbx).
 
-Install the published package in a .NET 10 project (after the release has been published to NuGet.org):
+Install the latest stable package published to NuGet.org in a .NET 10 project:
 
 ```sh
-dotnet add package KeePassXC.Kdbx --version 0.4.5
+dotnet add package KeePassXC.Kdbx
 ```
 
 ## Safe file operations

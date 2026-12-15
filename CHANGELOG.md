@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.2] - 2026-12-15
+
+- Decouple dependency candidate generation from the published-package installation example in the README.
+- Use a version-independent installation command and reject unexpected README edits in dependency patches.
+- Add offline regressions for stale, versionless and absent installation examples; retain the pinned .NET 10 SDK, locked restores and full validation.
+
 ## [0.5.1] - 2026-12-15
 
 - Add conditional Add, Replace and Remove metadata changes with exact expected-value checks and atomic candidate publication.

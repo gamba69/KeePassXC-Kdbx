@@ -111,7 +111,6 @@ def prepare(current, latest, packages):
             replace_once(ROOT / "Directory.Packages.props", f'Include="{name}" Version="{before}"', f'Include="{name}" Version="{after}"')
             changes.append(f"- {name}: {before} -> {after}.")
     replace_once(props, f"<Version>{old}</Version>", f"<Version>{version}</Version>")
-    replace_once(ROOT / "README.md", f"dotnet add package KeePassXC.Kdbx --version {old}", f"dotnet add package KeePassXC.Kdbx --version {version}")
     entry = f"# Changelog\n\n## [{version}] - {dt.datetime.now(dt.timezone.utc).date()}\n\n"
     entry += "- Refresh the active dependency lock graphs using the pinned SDK; retain locked restore and full validation.\n"
     entry += "".join(c + "\n" for c in changes)
