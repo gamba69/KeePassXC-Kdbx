@@ -1,5 +1,10 @@
 #nullable enable
+KeePassXC.Kdbx.KdbxMetadataChange
+static KeePassXC.Kdbx.KdbxMetadataChange.Add(string! key, string! value) -> KeePassXC.Kdbx.KdbxMetadataChange!
+static KeePassXC.Kdbx.KdbxMetadataChange.Replace(string! key, string! expectedValue, string! value) -> KeePassXC.Kdbx.KdbxMetadataChange!
+static KeePassXC.Kdbx.KdbxMetadataChange.Remove(string! key, string! expectedValue) -> KeePassXC.Kdbx.KdbxMetadataChange!
 KeePassXC.Kdbx.KdbxMetadataUpdate
+static KeePassXC.Kdbx.KdbxMetadataUpdate.PrepareChanges(string! sourcePath, string! candidatePath, KeePassXC.Kdbx.CompositeKey! key, string! namespacePrefix, System.Collections.Generic.IReadOnlyList<KeePassXC.Kdbx.KdbxMetadataChange!>! changes, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> byte[]!
 static KeePassXC.Kdbx.KdbxMetadataUpdate.Prepare(string! sourcePath, string! candidatePath, KeePassXC.Kdbx.CompositeKey! key, string! namespacePrefix, System.Collections.Generic.IReadOnlyDictionary<string!, string!>! additions, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> byte[]!
 KeePassXC.Kdbx.KdbxDatabase.Open(System.Threading.CancellationToken ct) -> void
 KeePassXC.Kdbx.KdbxDatabase.Save(System.Threading.CancellationToken ct) -> void

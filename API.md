@@ -1,5 +1,26 @@
 # Public API contracts
 
+## Conditional metadata candidate preparation (0.5.1)
+
+Use `KdbxMetadataUpdate.PrepareChanges(sourcePath, candidatePath, key, namespacePrefix, changes, ct)` for mutable metadata snapshots. Each immutable `KdbxMetadataChange` uses a complete key:
+
+```csharp
+var changes = new[]
+{
+    KdbxMetadataChange.Add("example/v1/new", "initial"),
+    KdbxMetadataChange.Replace("example/v1/state", "old", "new"),
+    KdbxMetadataChange.Remove("example/v1/obsolete", "previous")
+};
+byte[] sourceHash = KdbxMetadataUpdate.PrepareChanges(sourcePath, candidatePath,
+    key, "example/v1/", changes, cancellationToken);
+```
+
+Add requires absence, even if an existing value equals the new value. Replace and Remove require presence and an exact ordinal match of the previous value. Empty strings are ordinary values. A duplicate key, foreign key, empty batch or invalid XML text is rejected. All expectations are checked against the fresh source; conflicts publish no candidate. An unchanged Replace retains its optional modification timestamp; a changed value has no synthesized timestamp. Foreign metadata and untouched items retain their order and timestamps. New keys are appended in ordinal order.
+
+The final namespace is bounded to 200,000 items, 1 MiB per value and 64 MiB of UTF-8 keys plus values. The request is bounded separately on the new and expected sides (64 MiB each including keys); an old value larger than 1 MiB can be removed or shrunk within these limits. Existing XML/file limits still apply. The caller must not mutate the input collection or concurrently use the credential provider. `PrepareChanges` shares the verified encrypted candidate pipeline and no-overwrite guarantees described below. It does not replace the original or coordinate a subsequent commit. Retry after a possibly completed commit requires rereading the source and resolving the expected state; a repeated Add or Remove is not silently accepted.
+
+The original `Prepare` API remains available with its append-only, identical-value idempotence contract.
+
 ## Verified metadata candidate preparation (0.5.0)
 
 `KdbxMetadataUpdate.Prepare(sourcePath, candidatePath, key, namespacePrefix, additions, ct)` reads a fresh source and appends immutable full keys to its encrypted `Meta/CustomData`. It never writes the original. The caller supplies a previously nonexistent sibling candidate path and an independently owned composite key. Existing equal values are idempotent; conflicting values and keys outside the namespace are rejected. KDBX 4.1 timestamps are not synthesized for older versions. The full namespace is bounded to 200,000 items, 1 MiB per value and 64 MiB of UTF-8 keys plus values; existing library XML/file limits may be stricter.

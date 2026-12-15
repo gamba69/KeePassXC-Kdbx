@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1] - 2026-12-15
+
+- Add conditional Add, Replace and Remove metadata changes with exact expected-value checks and atomic candidate publication.
+- Preserve the append-only API and reuse the encrypted candidate verification pipeline without changing the original database.
+- Validate duplicate and foreign keys, XML text, request budgets and final namespace limits; support removing obsolete values.
+- Add regression fixtures for mixed changes, conflict, empty values, limits, cancellation and source preservation.
+
 ## [0.5.0] - 2026-12-13
 
 - Add an append-only metadata update preparation API for existing databases.

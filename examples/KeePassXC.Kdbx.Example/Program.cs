@@ -86,6 +86,43 @@ using (var db = KdbxDatabase.CreateWithKey(composite, new KdbxSettings { Kdf = n
         throw new InvalidOperationException("Native AOT credential round trip mismatch.");
     Console.WriteLine("[PASS] Native AOT challenge-response, TOTP and passkey storage");
 }
+// Exercise the conditional metadata API in the actual native executable.
+string metadataDirectory = Directory.CreateTempSubdirectory("kdbx-meta-aot-").FullName;
+try
+{
+    string original = Path.Combine(metadataDirectory, "source.kdbx");
+    string added = Path.Combine(metadataDirectory, "added.kdbx");
+    string replaced = Path.Combine(metadataDirectory, "replaced.kdbx");
+    string removed = Path.Combine(metadataDirectory, "removed.kdbx");
+    const string prefix = "aot/v1/";
+    const string state = prefix + "state";
+    using var metadataKey = new CompositeKey("123").AddChallengeResponse(provider);
+    using (var db = KdbxDatabase.CreateWithKey(metadataKey, new KdbxSettings { Kdf = new AesKdf(new byte[32], 100) }))
+    {
+        db.RootGroup.AddEntry(new Entry { Title = "Metadata fixture", Password = "synthetic-only" });
+        db.Metadata.CustomData.Add(new CustomDataItem { Key = "foreign/key", Value = "untouched" });
+        db.SaveAs(original);
+    }
+    byte[] before = File.ReadAllBytes(original);
+    byte[] fingerprint = KdbxMetadataUpdate.PrepareChanges(original, added, metadataKey, prefix,
+        [KdbxMetadataChange.Add(state, "one")]);
+    KdbxMetadataUpdate.PrepareChanges(added, replaced, metadataKey, prefix,
+        [KdbxMetadataChange.Replace(state, "one", "two")]);
+    using (var db = KdbxDatabase.OpenWithKey(replaced, metadataKey))
+        if (db.Metadata.CustomData.Single(x => x.Key == state).Value != "two")
+            throw new InvalidOperationException("Native AOT metadata replacement mismatch.");
+    KdbxMetadataUpdate.PrepareChanges(replaced, removed, metadataKey, prefix,
+        [KdbxMetadataChange.Remove(state, "two")]);
+    using var result = KdbxDatabase.OpenWithKey(removed, metadataKey);
+    if (!fingerprint.AsSpan().SequenceEqual(SHA256.HashData(before)) ||
+        !before.AsSpan().SequenceEqual(File.ReadAllBytes(original)) ||
+        result.Metadata.CustomData.Single().Key != "foreign/key" ||
+        result.Metadata.CustomData[0].Value != "untouched" ||
+        result.RootGroup.Entries.Single().Password != "synthetic-only")
+        throw new InvalidOperationException("Native AOT metadata preservation mismatch.");
+    Console.WriteLine("[PASS] Native AOT conditional metadata candidate with synthetic challenge-response");
+}
+finally { Directory.Delete(metadataDirectory, recursive: true); }
 Console.WriteLine("[INFO] Synthetic fixtures use password 123; qa-keyfile also requires qa.keyx. External interoperability is a separate test.");
 
 async Task RoundTrip(string name, KdbxSettings settings, string? keyFilePath = null)

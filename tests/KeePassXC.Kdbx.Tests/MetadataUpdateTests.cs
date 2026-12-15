@@ -3,7 +3,7 @@ using KeePassXC.Kdbx;
 
 namespace KeePassXC.Kdbx.Tests;
 
-public sealed class MetadataUpdateTests : IDisposable
+public sealed partial class MetadataUpdateTests : IDisposable
 {
     private const string Prefix = "KeePassXCCardPrint/v1/";
     private readonly string _directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

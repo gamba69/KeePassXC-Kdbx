@@ -3,9 +3,9 @@ using System.Text;
 
 namespace KeePassXC.Kdbx;
 
-/// <summary>Prepares a verified encrypted candidate for an append-only database metadata update.
+/// <summary>Prepares a verified encrypted candidate for a database metadata update.
 /// This API never replaces the source database and does not provide cross-process commit coordination.</summary>
-public static class KdbxMetadataUpdate
+public static partial class KdbxMetadataUpdate
 {
     private const int MaxItemBytes = 1024 * 1024;
     private const int MaxNamespaceBytes = 64 * 1024 * 1024;
@@ -33,6 +33,25 @@ public static class KdbxMetadataUpdate
         ArgumentException.ThrowIfNullOrWhiteSpace(namespacePrefix);
         if (namespacePrefix.Length < 2 || !namespacePrefix.EndsWith('/') || namespacePrefix.Length > 256)
             throw new ArgumentException("Invalid metadata namespace.", nameof(namespacePrefix));
+        return PrepareCore(sourcePath, candidatePath, key, () =>
+        {
+            var requested = new Dictionary<string, string>(StringComparer.Ordinal);
+            long inputBytes = 0;
+            foreach (var pair in additions)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!pair.Key.StartsWith(namespacePrefix, StringComparison.Ordinal) || pair.Key.Length == namespacePrefix.Length ||
+                    !requested.TryAdd(pair.Key, pair.Value))
+                    throw new KdbxException(KdbxErrorCode.Format);
+                Charge(pair.Key, pair.Value, ref inputBytes, requested.Count);
+            }
+            return items => Append(items, namespacePrefix, requested, ct);
+        }, ct);
+    }
+
+    private static byte[] PrepareCore(string sourcePath, string candidatePath, CompositeKey key,
+        Func<Action<List<CustomDataItem>>> prepareUpdate, CancellationToken ct)
+    {
         sourcePath = Path.GetFullPath(sourcePath);
         candidatePath = Path.GetFullPath(candidatePath);
         string directory = Path.GetDirectoryName(sourcePath)!;
@@ -41,16 +60,7 @@ public static class KdbxMetadataUpdate
             File.Exists(candidatePath) || Directory.Exists(candidatePath))
             throw new KdbxException(KdbxErrorCode.Conflict);
         ct.ThrowIfCancellationRequested();
-        var requested = new Dictionary<string, string>(StringComparer.Ordinal);
-        long inputBytes = 0;
-        foreach (var pair in additions)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (!pair.Key.StartsWith(namespacePrefix, StringComparison.Ordinal) || pair.Key.Length == namespacePrefix.Length ||
-                !requested.TryAdd(pair.Key, pair.Value))
-                throw new KdbxException(KdbxErrorCode.Format);
-            Charge(pair.Key, pair.Value, ref inputBytes, requested.Count);
-        }
+        var update = prepareUpdate();
         // The read handle denies ordinary writes/deletes on Windows during preparation.
         // On other systems it is not a cross-process lock. Neither case grants a commit lease.
         using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -62,7 +72,7 @@ public static class KdbxMetadataUpdate
         var version = db.Version;
         db.Settings.SaveVersionMode = KdbxSaveVersionMode.Preserve;
         db.Settings.CompatibilityPolicy = KdbxCompatibilityPolicy.Strict;
-        Append(db.Metadata.CustomData, namespacePrefix, requested, ct);
+        update(db.Metadata.CustomData);
         if (db.GetTargetVersion() != version || db.GetSaveCompatibilityIssues().Length != 0)
             throw new KdbxException(KdbxErrorCode.DataLossRisk);
 
